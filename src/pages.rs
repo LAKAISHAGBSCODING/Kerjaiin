@@ -1,11 +1,11 @@
 //! Isi tiap halaman.
 
-use crate::{data::*, edit::Edit, kit::*, ui::{App, Page}, win};
+use crate::{data::*, edit::Edit, kit::*, social::Go, ui::{App, Page}, win};
 use chrono::{Datelike, Duration, NaiveDate};
 
 /// Yang diminta pengguna selagi halaman digambar; dijalankan sesudahnya.
 pub enum Act {
-    Finish(Id), Reopen(Id), Edit(Edit), New(Edit), Project(Id),
+    Finish(Id), Reopen(Id), Edit(Edit), New(Edit), Project(Id), Go(Page), Social(Id, Go), Connect(Id, Site), Posting(Id),
     Log(Id, NaiveDate, i32), Asked(Id), WaitDone(Id), Stage(Id, usize), UseIdea(Id), Sort(Id, u8), DropNote(Id),
 }
 
@@ -15,7 +15,7 @@ fn left(d: NaiveDate, today: NaiveDate) -> String {
 }
 
 impl App {
-    fn header(&mut self, ui: &mut Ui, title: &str, sub: &str, btn: Option<&str>) -> bool {
+    pub fn header(&mut self, ui: &mut Ui, title: &str, sub: &str, btn: Option<&str>) -> bool {
         let mut hit = false;
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
@@ -40,6 +40,8 @@ impl App {
             Page::Routines => self.routines_page(ui, &mut acts),
             Page::Board => self.board_page(ui, &mut acts),
             Page::Ideas => self.ideas_page(ui, &mut acts),
+            Page::Accounts => self.accounts_page(ui, &mut acts),
+            Page::Schedule => self.schedule_page(ui, &mut acts),
             Page::Settings => self.settings_page(ui, &mut acts),
         }
         for a in acts { self.apply(ui.ctx(), a); }
@@ -58,6 +60,10 @@ impl App {
             Act::Reopen(id) => { if let Some(t) = self.d.tasks.iter_mut().find(|t| t.id == id) { t.done = None; } }
             Act::Edit(e) => self.start_edit(e, false),
             Act::New(e) => self.start_edit(e, true),
+            Act::Go(p) => self.go(p),
+            Act::Social(id, go) => self.open_social(id, go),
+            Act::Connect(a, s) => self.add_social(a, s),
+            Act::Posting(id) => self.posting = Some(id),
             Act::Project(id) => { self.go(Page::Projects); self.open_project = Some(id); }
             Act::Log(id, d, by) => { if let Some(r) = self.d.routines.iter_mut().find(|r| r.id == id) { r.add(d, by); } }
             Act::Asked(id) => {
@@ -194,6 +200,11 @@ impl App {
                         empty(ui, fi::CHECK_CIRCLE, "Belum ada tugas untuk hari ini", "Ketik di atas untuk menambahkan.");
                     }
                     self.task_group(ui, "Tugas", INK, &now, false, acts);
+                    let ps = self.d.due_posts(t);
+                    if !ps.is_empty() {
+                        section(ui, "Jadwal posting", INK);
+                        group().show(ui, |ui| { ui.spacing_mut().item_spacing.y = 0.0; for (i, p) in ps.iter().enumerate() { self.post_row(ui, p, i + 1 == ps.len(), acts); } });
+                    }
                     let cs = self.d.due_contents(t);
                     if !cs.is_empty() {
                         section(ui, "Konten", INK);
@@ -299,7 +310,7 @@ impl App {
         self.quick_add(ui, None, None);
         ui.add_space(2.0);
         let cats = self.d.cats.clone();
-        chips(ui, &mut self.cat, &cats);
+        if let Some(a) = chips(ui, &mut self.cat, &cats) { acts.push(tag_act(a, Edit::Cat)); }
         scroll("tugas").show(ui, |ui| {
             let t = self.today;
             let mut v: Vec<_> = self.d.open().filter(|x| self.cat.is_none() || x.cat == self.cat).collect();
@@ -368,6 +379,28 @@ impl App {
             if resp.clicked() { acts.push(Act::Project(p.id)); }
         }); }
     }
+    fn memo_list(&self, ui: &mut Ui, v: &[Memo], acts: &mut Vec<Act>) {
+        scroll("catatan-proyek").show(ui, |ui| {
+            if v.is_empty() { empty(ui, fi::NOTE_PENCIL, "Belum ada catatan", "Simpan hasil rapat, link, atau hal penting proyek ini."); }
+            let n = ((ui.available_width() + 12.0) / 300.0).floor().max(1.0) as usize;
+            let w = (ui.available_width() - 12.0 * (n - 1) as f32) / n as f32;
+            ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+            for line in v.chunks(n) { ui.horizontal(|ui| for m in line {
+                let (r, resp) = ui.allocate_exact_size(vec2(w, 160.0), Sense::click());
+                let q = ui.painter();
+                q.rect_filled(r, 16.0, Color32::WHITE);
+                if resp.hovered() { q.rect_stroke(r, 16.0, Stroke::new(1.0_f32, HOVER), egui::StrokeKind::Inside); }
+                let mut y = r.top() + 16.0;
+                if !m.title.trim().is_empty() { line_text(q, pos2(r.left() + 16.0, y + 8.0), &m.title, bold_f(15.0), INK, w - 32.0, false); y += 25.0; }
+                let mut job = egui::text::LayoutJob::simple(m.text.trim().into(), reg(13.5), Color32::from_rgb(72, 72, 78), w - 32.0);
+                job.wrap.max_rows = ((r.bottom() - 34.0 - y) / 17.0) as usize;
+                q.galley(pos2(r.left() + 16.0, y), q.layout_job(job), INK);
+                if let Some(d) = m.at { q.text(pos2(r.left() + 16.0, r.bottom() - 17.0), Align2::LEFT_CENTER, near(d, self.today), reg(12.0), MUTED); }
+                if resp.clicked() { acts.push(Act::Edit(Edit::Memo(m.clone()))); }
+            }); }
+            ui.add_space(70.0);
+        });
+    }
     fn project_page(&mut self, ui: &mut Ui, p: Project, acts: &mut Vec<Act>) {
         if ui.add(quiet(&format!("{}  Semua proyek", ic::CARET_LEFT), ACCENT)).clicked() { self.open_project = None; }
         let sub = p.date.map_or(String::new(), |d| format!("{} {} · {}", long(d), d.year(), left(d, self.today)));
@@ -375,6 +408,14 @@ impl App {
         let (a, b) = self.progress(p.id);
         if b > 0 { ui.horizontal(|ui| { bar(ui, 260.0, a as f32 / b as f32, rgb(p.color)); ui.label(dim(format!("{a} dari {b} selesai"))); }); }
         if !p.note.is_empty() { ui.add(egui::Label::new(RichText::new(&p.note).color(MUTED)).wrap()); }
+        let mut ms: Vec<_> = self.d.memos.iter().filter(|m| m.project == p.id).cloned().collect();
+        ms.sort_by_key(|m| std::cmp::Reverse((m.at, m.id)));
+        let label = if ms.is_empty() { "Catatan".to_string() } else { format!("Catatan ({})", ms.len()) };
+        ui.horizontal(|ui| {
+            segmented(ui, &mut self.memos, &[(false, "Tugas"), (true, &label)], 260.0);
+            if self.memos && ui.add(Button::new(RichText::new(format!("{}  Catatan baru", ic::PLUS)).color(ACCENT)).fill(PICK)).clicked() { acts.push(Act::New(Edit::Memo(Memo { project: p.id, ..Default::default() }))); }
+        });
+        if self.memos { return self.memo_list(ui, &ms, acts); }
         self.quick_add(ui, Some(p.id), None);
         scroll("isi-proyek").show(ui, |ui| {
             let mut v: Vec<_> = self.d.open().filter(|t| t.project == Some(p.id)).collect();
@@ -468,7 +509,7 @@ impl App {
     fn board_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if self.header(ui, "Papan konten", "Tarik kartunya ke tahap berikutnya.", Some("Konten baru")) { acts.push(Act::New(Edit::Content(Content { account: self.acc, ..Default::default() }))); }
         let tags = self.d.accounts.clone();
-        chips(ui, &mut self.acc, &tags);
+        if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
         ui.add_space(4.0);
         let gap = 8.0;
         let w = ((ui.available_width() - gap * 5.0) / 6.0).max(142.0);
@@ -546,7 +587,7 @@ impl App {
         let tags = self.d.accounts.clone();
         ui.horizontal(|ui| {
             egui::Frame::new().fill(Color32::WHITE).corner_radius(11).show(ui, |ui| { ui.visuals_mut().extreme_bg_color = Color32::WHITE; field(ui, &mut self.find, "Cari ide atau hook", 220.0) });
-            chips(ui, &mut self.acc, &tags);
+            if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
         });
         scroll("ide").show(ui, |ui| {
             let q = self.find.trim().to_lowercase();
@@ -580,17 +621,17 @@ impl App {
     fn settings_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         self.header(ui, "Pengaturan", "", None);
         scroll("atur").show(ui, |ui| {
-            for (t, note, acc) in [("Akun konten", "Label di Papan konten dan Bank ide.", true), ("Kategori tugas", "Ketik # lalu namanya saat menambah tugas.", false)] {
+            {
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.label(bold(t).size(15.0));
-                    ui.label(dim(note));
+                    ui.label(bold("Kategori tugas").size(15.0));
+                    ui.label(dim("Ketik # lalu namanya saat menambah tugas."));
                     ui.horizontal_wrapped(|ui| {
-                        for x in if acc { &self.d.accounts } else { &self.d.cats } {
+                        for x in &self.d.cats {
                             let c = rgb(x.color);
-                            if ui.add(Button::new(RichText::new(&x.name).color(deep(c))).fill(tint(c, 0.13)).corner_radius(17)).on_hover_text("Ubah").clicked() { acts.push(Act::Edit(if acc { Edit::Account(x.clone()) } else { Edit::Cat(x.clone()) })); }
+                            if ui.add(Button::new(RichText::new(&x.name).color(deep(c))).fill(tint(c, 0.13)).corner_radius(17)).on_hover_text("Ubah").clicked() { acts.push(Act::Edit(Edit::Cat(x.clone()))); }
                         }
-                        if ui.add(Button::new(RichText::new(format!("{}  Tambah", ic::PLUS)).color(ACCENT)).corner_radius(17)).clicked() { let x = Tag { color: BLUE, ..Default::default() }; acts.push(Act::New(if acc { Edit::Account(x) } else { Edit::Cat(x) })); }
+                        if ui.add(Button::new(RichText::new(format!("{}  Tambah", ic::PLUS)).color(ACCENT)).corner_radius(17)).clicked() { acts.push(Act::New(Edit::Cat(Tag { color: BLUE, ..Default::default() }))); }
                     });
                 });
             }
@@ -639,4 +680,5 @@ impl App {
     }
 }
 pub fn repeat_name(r: Repeat) -> &'static str { match r { Repeat::No => "Tidak berulang", Repeat::Daily => "Tiap hari", Repeat::Weekly => "Tiap minggu", Repeat::Monthly => "Tiap bulan" } }
-fn scroll(id: &str) -> egui::ScrollArea { egui::ScrollArea::vertical().id_salt(id.to_string()).auto_shrink(false) }
+pub fn scroll(id: &str) -> egui::ScrollArea { egui::ScrollArea::vertical().id_salt(id.to_string()).auto_shrink(false) }
+pub fn tag_act(a: Tags, f: fn(Tag) -> Edit) -> Act { match a { Tags::Edit(t) => Act::Edit(f(t)), Tags::New => Act::New(f(Tag { color: BLUE, ..Default::default() })) } }

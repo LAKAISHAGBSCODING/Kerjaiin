@@ -217,7 +217,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, cur: &mut T, items: &[(T, &st
     let (r, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
     let w = (w - 6.0) / items.len() as f32;
     ui.painter().rect_filled(r, 11.0, FILL);
-    let id = ui.id().with(items[0].1);
+    let id = ui.id().with(("tab", items[0].1));
     let at = items.iter().position(|x| x.0 == *cur).unwrap_or(0);
     let x = soft(ui, id.with("geser"), at as f32);
     let knob = Rect::from_min_size(r.min + vec2(3.0 + x * w, 3.0), vec2(w, 30.0));
@@ -232,18 +232,30 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, cur: &mut T, items: &[(T, &st
     ch
 }
 
-/// Deretan pilihan bulat: "Semua" lalu tiap tag.
-pub fn chips(ui: &mut Ui, cur: &mut Option<Id>, tags: &[Tag]) {
+pub enum Tags { Edit(Tag), New }
+/// Deretan pilihan bulat: "Semua" lalu tiap tag, ditutup tombol pensil untuk mengatur daftarnya.
+pub fn chips(ui: &mut Ui, cur: &mut Option<Id>, tags: &[Tag]) -> Option<Tags> {
+    let mut ask = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let mut one = |ui: &mut Ui, v: Option<Id>, t: &str, c: Color32| {
             let on = *cur == v;
             let b = Button::new(RichText::new(t).size(13.5).color(if on { Color32::WHITE } else { INK })).fill(if on { deep(c) } else { Color32::WHITE }).corner_radius(17);
-            if ui.add(b).clicked() { *cur = if on { None } else { v }; }
+            let r = ui.add(b);
+            if r.clicked() { *cur = if on { None } else { v }; }
+            r
         };
         one(ui, None, "Semua", ACCENT);
-        for t in tags { one(ui, Some(t.id), &t.name, rgb(t.color)); }
+        for t in tags { if one(ui, Some(t.id), &t.name, rgb(t.color)).secondary_clicked() { ask = Some(Tags::Edit(t.clone())); } }
+        ui.menu_button(RichText::new(ic::PENCIL_SIMPLE).size(15.0).color(MUTED), |ui| {
+            ui.set_width(220.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal(|ui| { ui.add_space(10.0); ui.label(dim("Klik yang mau diubah")); });
+            for t in tags { if menu_item(ui, Some(rgb(t.color)), &t.name, false) { ask = Some(Tags::Edit(t.clone())); } }
+            if menu_item(ui, None, &format!("{}  Tambah", ic::PLUS), false) { ask = Some(Tags::New); }
+        }).response.on_hover_text("Atur daftar ini");
     });
+    ask
 }
 
 pub fn menu_item(ui: &mut Ui, dot: Option<Color32>, t: &str, on: bool) -> bool {

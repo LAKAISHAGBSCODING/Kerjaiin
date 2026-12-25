@@ -4,7 +4,7 @@ use crate::{data::*, kit::*, pages::repeat_name, ui::{modal, App}};
 use chrono::Datelike;
 
 #[derive(Clone, PartialEq)]
-pub enum Edit { Task(Task), Project(Project), Routine(Routine), Wait(Wait), Content(Content), Idea(Idea), Account(Tag), Cat(Tag) }
+pub enum Edit { Task(Task), Project(Project), Routine(Routine), Wait(Wait), Content(Content), Idea(Idea), Account(Tag), Cat(Tag), Social(Social), Post(Post), Memo(Memo) }
 
 impl App {
     pub fn editor(&mut self, ctx: &egui::Context) {
@@ -15,9 +15,10 @@ impl App {
         let (mut save, mut del, mut quit, mut ok) = (false, false, false, false);
         let projects: Vec<Tag> = self.d.projects.iter().filter(|p| !p.closed).map(|p| Tag { id: p.id, name: p.name.clone(), color: p.color }).collect();
         const W: f32 = 480.0;
+        let mut plan = false;
         let r = modal("ubah", W).show(ctx, |ui| {
             ui.set_width(W);
-            let name = match &e { Edit::Task(_) => "tugas", Edit::Project(_) => "proyek", Edit::Routine(_) => "rutinitas", Edit::Wait(_) => "yang ditunggu", Edit::Content(_) => "konten", Edit::Idea(_) => "ide", Edit::Account(_) => "akun", Edit::Cat(_) => "kategori" };
+            let name = match &e { Edit::Task(_) => "tugas", Edit::Project(_) => "proyek", Edit::Routine(_) => "rutinitas", Edit::Wait(_) => "yang ditunggu", Edit::Content(_) => "konten", Edit::Idea(_) => "ide", Edit::Account(_) => "akun", Edit::Cat(_) => "kategori", Edit::Social(_) => "akun", Edit::Post(_) => "jadwal posting", Edit::Memo(_) => "catatan" };
             ui.label(bold(format!("{} {name}", if new { "Tambah" } else { "Ubah" })).size(19.0));
             ui.add_space(2.0);
             let main;
@@ -64,6 +65,7 @@ impl App {
                     form(ui, "Akun", |ui| choose(ui, &mut c.account, &self.d.accounts, "Tanpa akun"));
                     form(ui, "Tenggat", |ui| pick_date(ui, &mut c.due, today, "Tanpa tanggal"));
                     form(ui, "Tahap", |ui| { let s: Vec<_> = STAGES.iter().enumerate().map(|(i, s)| (i, *s)).collect(); choose_of(ui, &mut c.stage, &s); });
+                    if c.stage < LIVE && !self.d.socials.is_empty() { form(ui, "Posting", |ui| if ui.add_enabled(!c.title.trim().is_empty(), Button::new(format!("{}  Jadwalkan", ic::CALENDAR_BLANK))).clicked() { plan = true; }); }
                 }
                 Edit::Idea(i) => {
                     main = field(ui, &mut i.text, "Idenya, atau angle-nya", W);
@@ -77,14 +79,26 @@ impl App {
                     form(ui, "Akun", |ui| choose(ui, &mut i.account, &self.d.accounts, "Semua akun"));
                     if !i.used.is_empty() { form(ui, "Dipakai", |ui| { ui.label(i.used.iter().rev().take(5).map(|d| near(*d, today)).collect::<Vec<_>>().join(", ")); }); }
                 }
+                Edit::Social(s) => {
+                    main = field(ui, &mut s.user, "Nama pengguna, misalnya @namaakun", W);
+                    ui.label(dim("Untuk label dan untuk membuka profilmu. Menghapus akun ini juga menghapus loginnya dari Kerjain saat dibuka lagi."));
+                }
+                Edit::Memo(m) => {
+                    main = field(ui, &mut m.title, "Judul (boleh kosong)", W);
+                    egui::ScrollArea::vertical().max_height(340.0).show(ui, |ui| area(ui, &mut m.text, "Tulis catatannya di sini", 14));
+                }
+                Edit::Post(p) => {
+                    field(ui, &mut p.title, "Judul (boleh kosong)", W);
+                    main = self.post_editor(ui, p, W);
+                }
                 Edit::Account(t) | Edit::Cat(t) => {
                     main = field(ui, &mut t.name, "Nama", W);
                     form(ui, "Warna", |ui| pick_color(ui, &mut t.color));
                 }
             }
-            ok = match &e { Edit::Task(t) => &t.title, Edit::Project(p) => &p.name, Edit::Routine(r) => &r.name, Edit::Wait(w) => &w.what, Edit::Content(c) => &c.title, Edit::Idea(i) => &i.text, Edit::Account(t) | Edit::Cat(t) => &t.name }.trim().len() > 0;
+            ok = match &e { Edit::Task(t) => &t.title, Edit::Project(p) => &p.name, Edit::Routine(r) => &r.name, Edit::Wait(w) => &w.what, Edit::Content(c) => &c.title, Edit::Idea(i) => &i.text, Edit::Account(t) | Edit::Cat(t) => &t.name, Edit::Social(_) => "ok", Edit::Memo(m) => if m.text.trim().is_empty() { &m.title } else { &m.text }, Edit::Post(p) => if p.targets.is_empty() { "" } else { "ok" } }.trim().len() > 0;
             if focus { main.request_focus(); }
-            if ok && main.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { save = true; }
+            if ok && !matches!(e, Edit::Post(_) | Edit::Memo(_)) && main.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { save = true; }
             if ok && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) { save = true; }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -99,6 +113,15 @@ impl App {
             let was = self.d.clone();
             self.remove(&e);
             return self.say(ctx, "Dihapus", Some(was));
+        }
+        if plan {
+            let Edit::Content(c) = &e else { return };
+            let mut p = self.new_post(c.due.filter(|d| *d >= today).unwrap_or(today));
+            (p.title, p.caption) = (c.title.clone(), c.hook.clone());
+            p.targets = self.d.socials.iter().filter(|s| Some(s.account) == c.account).map(|s| Target { social: s.id, ..Default::default() }).collect();
+            self.store(e);
+            p.content = self.last_id;
+            return self.start_edit(Edit::Post(p), true);
         }
         if save { return self.store(e); }
         if quit { return; }
@@ -116,7 +139,7 @@ impl App {
 
     fn store(&mut self, e: Edit) {
         let new = self.edit_new;
-        let mut id = |i: Id| if new { self.d.id() } else { i };
+        let mut id = |i: Id| { let i = if new { self.d.id() } else { i }; self.last_id = Some(i); i };
         match e {
             Edit::Task(mut t) => { t.id = id(t.id); t.day = t.due.map_or(0, |d| d.day()); put(&mut self.d.tasks, t) }
             Edit::Project(mut p) => { p.id = id(p.id); put(&mut self.d.projects, p) }
@@ -125,6 +148,9 @@ impl App {
             Edit::Content(mut c) => { c.id = id(c.id); if c.stage == LIVE { c.posted.get_or_insert(self.today); } else { c.posted = None; } put(&mut self.d.contents, c) }
             Edit::Idea(mut i) => { i.id = id(i.id); put(&mut self.d.ideas, i) }
             Edit::Account(mut t) => { t.id = id(t.id); put(&mut self.d.accounts, t) }
+            Edit::Memo(mut m) => { m.id = id(m.id); m.at = Some(self.today); put(&mut self.d.memos, m) }
+            Edit::Social(s) => put(&mut self.d.socials, s),
+            Edit::Post(mut p) => { p.id = id(p.id); put(&mut self.d.posts, p) }
             Edit::Cat(mut t) => { t.id = id(t.id); put(&mut self.d.cats, t) }
         }
     }
@@ -135,6 +161,8 @@ impl App {
             Edit::Task(t) => d.tasks.retain(|x| x.id != t.id),
             Edit::Project(p) => {
                 d.projects.retain(|x| x.id != p.id);
+                // Catatan tidak punya tempat lain, jadi ikut terhapus (masih bisa diurungkan).
+                d.memos.retain(|x| x.project != p.id);
                 for t in &mut d.tasks { if t.project == Some(p.id) { t.project = None; } }
                 for w in &mut d.waits { if w.project == Some(p.id) { w.project = None; } }
                 self.open_project = None;
@@ -143,7 +171,13 @@ impl App {
             Edit::Wait(w) => d.waits.retain(|x| x.id != w.id),
             Edit::Content(c) => d.contents.retain(|x| x.id != c.id),
             Edit::Idea(i) => d.ideas.retain(|x| x.id != i.id),
+            Edit::Memo(m) => d.memos.retain(|x| x.id != m.id),
+            Edit::Post(p) => d.posts.retain(|x| x.id != p.id),
+            Edit::Social(s) => { d.socials.retain(|x| x.id != s.id); for p in &mut d.posts { p.targets.retain(|t| t.social != s.id); } }
             Edit::Account(t) => {
+                let gone: Vec<Id> = d.socials.iter().filter(|s| s.account == t.id).map(|s| s.id).collect();
+                d.socials.retain(|s| s.account != t.id);
+                for p in &mut d.posts { p.targets.retain(|x| !gone.contains(&x.social)); }
                 d.accounts.retain(|x| x.id != t.id);
                 for c in &mut d.contents { if c.account == Some(t.id) { c.account = None; } }
                 for i in &mut d.ideas { if i.account == Some(t.id) { i.account = None; } }

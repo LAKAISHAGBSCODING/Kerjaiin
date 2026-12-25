@@ -6,12 +6,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Today, Inbox, Tasks, Projects, Waits, Routines, Board, Ideas, Settings }
+pub enum Page { Today, Inbox, Tasks, Projects, Waits, Routines, Board, Ideas, Accounts, Schedule, Settings }
 
 const MENU: [(&str, &[(Page, &str, &str, Rgb)]); 3] = [
     ("", &[(Page::Today, fi::SUN, "Hari ini", [255, 149, 0]), (Page::Inbox, fi::TRAY, "Kotak masuk", [142, 142, 147])]),
     ("Kerjaan", &[(Page::Tasks, fi::CHECK_CIRCLE, "Tugas", [0, 122, 255]), (Page::Projects, fi::FLAG, "Proyek", [255, 69, 88]), (Page::Waits, fi::HOURGLASS_MEDIUM, "Nunggu orang", [88, 86, 214]), (Page::Routines, fi::REPEAT, "Rutinitas", [40, 175, 88])]),
-    ("Konten", &[(Page::Board, fi::KANBAN, "Papan konten", [175, 82, 222]), (Page::Ideas, fi::LIGHTBULB, "Bank ide", [240, 170, 0])]),
+    ("Konten", &[(Page::Board, fi::KANBAN, "Papan konten", [175, 82, 222]), (Page::Ideas, fi::LIGHTBULB, "Bank ide", [240, 170, 0]), (Page::Schedule, fi::CALENDAR_DOTS, "Jadwal posting", [255, 69, 88]), (Page::Accounts, fi::USER_CIRCLE, "Akun", [40, 160, 200])]),
 ];
 
 pub struct Toast { pub text: String, pub undo: Option<Box<Data>>, pub until: f64, pub bad: bool }
@@ -24,7 +24,7 @@ pub struct App {
     pub page: Page,
     pub today: NaiveDate,
     pub edit: Option<Edit>,
-    pub edit_new: bool,
+    pub edit_new: bool, pub last_id: Option<Id>,
     /// Isi sebelum diubah, untuk tahu ada yang berubah atau tidak
     pub edit_from: Option<Edit>,
     pub focus: bool,
@@ -35,6 +35,8 @@ pub struct App {
     pub find: String,
     capture: Option<String>,
     pub drag: Option<Id>,
+    /// Posting yang jendelanya terbuka
+    pub posting: Option<Id>, pub as_list: bool, pub memos: bool, pub month: Option<NaiveDate>,
 }
 
 pub fn run() -> eframe::Result {
@@ -48,11 +50,13 @@ pub fn run() -> eframe::Result {
 impl App {
     fn new() -> Self {
         let l = load();
+        // Bersihkan login milik akun yang sudah dilepas. Dilewati kalau datanya sedang bermasalah.
+        if l.can_save && l.note.is_none() { win::clean_profiles(&l.data.socials.iter().map(|s| s.profile.clone()).collect::<Vec<_>>()); }
         let _ = win::SHARED.set(Arc::new(Mutex::new(l.data.clone())));
         App {
             // Data awal belum ada di disk, jadi dibuat berbeda supaya langsung tersimpan.
-            saved: Data::default(), d: l.data, can_save: l.can_save, warn: l.note, page: Page::Today, today: chrono::Local::now().date_naive(), edit: None, edit_new: false, edit_from: None, focus: false,
-            toast: None, quick: String::new(), cat: None, acc: None, show_done: false, show_closed: false, open_project: None, find: String::new(), capture: None, drag: None,
+            saved: Data::default(), d: l.data, can_save: l.can_save, warn: l.note, page: Page::Today, today: chrono::Local::now().date_naive(), edit: None, edit_new: false, last_id: None, edit_from: None, focus: false,
+            toast: None, quick: String::new(), cat: None, acc: None, show_done: false, show_closed: false, open_project: None, find: String::new(), capture: None, drag: None, posting: None, as_list: false, memos: false, month: None,
         }
     }
     pub fn say(&mut self, ctx: &egui::Context, t: impl Into<String>, undo: Option<Data>) {
@@ -75,7 +79,8 @@ impl App {
 
     fn count(&self, p: Page) -> usize {
         match p {
-            Page::Today => self.d.due_tasks(self.today).len() + self.d.due_contents(self.today).len(),
+            Page::Today => self.d.due_tasks(self.today).len() + self.d.due_contents(self.today).len() + self.d.due_posts(self.today).len(),
+            Page::Schedule => self.d.posts.iter().filter(|p| !p.finished()).count(),
             Page::Inbox => self.d.inbox.len(),
             Page::Tasks => self.d.open().count(),
             Page::Projects => self.d.projects.iter().filter(|p| !p.closed).count(),
@@ -92,13 +97,6 @@ impl App {
         ui.horizontal(|ui| { ui.add_space(4.0); window_buttons(ui); ui.label(bold("Kerjain").size(16.0)); });
         ui.add_space(10.0);
         ui.spacing_mut().item_spacing.y = 2.0;
-        for (t, items) in MENU {
-            if !t.is_empty() { ui.add_space(12.0); ui.horizontal(|ui| { ui.set_height(22.0); ui.add_space(10.0); ui.label(RichText::new(t).size(12.5).color(MUTED)); }); }
-            for (p, g, n, c) in items {
-                let k = self.count(*p);
-                if self.item(ui, *p == self.page, g, n, rgb(*c), k) { self.go(*p); if *p == Page::Projects { self.open_project = None; } }
-            }
-        }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_space(12.0);
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), Layout::left_to_right(Align::Center), |ui| {
@@ -114,10 +112,27 @@ impl App {
                 ui.painter().text(r.center(), Align2::CENTER_CENTER, fi::GEAR_SIX, full(19.0), if on { Color32::WHITE } else { MUTED });
                 if resp.on_hover_text("Pengaturan").clicked() { self.go(Page::Settings); }
             });
+            ui.add_space(8.0);
+            ui.with_layout(Layout::top_down(Align::Min), |ui| egui::ScrollArea::vertical().id_salt("menu").auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for (t, items) in MENU {
+                    if !t.is_empty() { ui.add_space(12.0); ui.horizontal(|ui| { ui.set_height(22.0); ui.add_space(10.0); ui.label(RichText::new(t).size(12.5).color(MUTED)); }); }
+                    for (p, g, n, c) in items {
+                        let k = self.count(*p);
+                        if self.item(ui, *p == self.page, g, n, rgb(*c), k) { self.go(*p); if *p == Page::Projects { self.open_project = None; } }
+                    }
+                }
+                if !self.d.accounts.is_empty() {
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| { ui.set_height(22.0); ui.add_space(10.0); ui.label(RichText::new("Ganti akun").size(12.5).color(MUTED)); });
+                    self.switcher(ui);
+                }
+                ui.add_space(8.0);
+            }));
         });
     }
     fn item(&self, ui: &mut Ui, on: bool, g: &str, n: &str, c: Color32, k: usize) -> bool {
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 33.0), Sense::click());
         let p = ui.painter();
         if on { p.rect_filled(r, 10.0, PICK); } else if resp.hovered() { p.rect_filled(r, 10.0, FILL); }
         let b = Rect::from_center_size(pos2(r.left() + 21.0, r.center().y), vec2(26.0, 26.0));
@@ -180,7 +195,7 @@ impl eframe::App for App {
         #[cfg(not(windows))]
         ctx.request_repaint_after(std::time::Duration::from_secs(60));
         if win::CAPTURE.swap(false, Ordering::Relaxed) && self.capture.is_none() && self.edit.is_none() { self.capture = Some(String::new()); }
-        if self.edit.is_none() && self.capture.is_none() {
+        if self.edit.is_none() && self.capture.is_none() && self.posting.is_none() {
             // Dibaca dari kejadiannya, supaya tetap kena walau tombolnya sudah dilepas lagi.
             let hit = |k| ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, k));
             let n = hit(egui::Key::N);
@@ -205,6 +220,7 @@ impl eframe::App for App {
             }
             self.view(ui);
         });
+        self.posting_box(ctx);
         self.editor(ctx);
         self.capture_box(ctx);
         self.toast_view(ctx);

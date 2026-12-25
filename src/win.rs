@@ -22,6 +22,38 @@ pub fn due_now(last: &mut Option<(chrono::NaiveDate, u32)>, now: chrono::NaiveDa
     d.summary(now.date())
 }
 
+/// Judul posting yang jamnya sudah tiba; tiap posting cuma sekali.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn posts_now(told: &mut std::collections::HashSet<(u64, chrono::NaiveDateTime)>, now: chrono::NaiveDateTime, d: &Data) -> Vec<String> {
+    d.posts.iter().filter(|p| !p.finished()).filter_map(|p| { let a = p.at?; (a <= now && told.insert((p.id, a))).then(|| p.name()) }).collect()
+}
+
+fn browser_dir() -> std::path::PathBuf {
+    if std::env::var_os("KERJAIN_DATA").is_some() { return crate::data::dir().join("browser"); }
+    // Di folder lokal: isinya besar dan tidak perlu ikut roaming atau cadangan.
+    std::env::var_os("LOCALAPPDATA").map_or_else(crate::data::dir, |p| std::path::PathBuf::from(p).join("Kerjain")).join("browser")
+}
+fn browser() -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os("KERJAIN_BROWSER") { return Some(p.into()); }
+    let roots = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var_os(k)).map(std::path::PathBuf::from).collect::<Vec<_>>();
+    ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe"].iter().flat_map(|e| roots.iter().map(move |r| r.join(e))).find(|p| p.exists())
+}
+/// Buka alamat di ruang login milik satu akun.
+pub fn open_site(profile: &str, url: &str) -> Result<(), String> {
+    let b = browser().ok_or("Microsoft Edge atau Google Chrome tidak ditemukan di laptop ini.")?;
+    std::process::Command::new(b)
+        .arg(format!("--user-data-dir={}", browser_dir().display())).arg(format!("--profile-directory={profile}"))
+        .args(["--no-first-run", "--no-default-browser-check"]).arg(format!("--app={url}"))
+        .spawn().map(|_| ()).map_err(|e| format!("Browser tidak bisa dibuka: {e}"))
+}
+/// Hapus login yang akunnya sudah tidak ada. Hanya folder buatan Kerjain (akun-...) yang disentuh.
+pub fn clean_profiles(keep: &[String]) {
+    for e in std::fs::read_dir(browser_dir()).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.starts_with("akun-") && !keep.contains(&n) && e.file_type().is_ok_and(|t| t.is_dir()) { let _ = std::fs::remove_dir_all(e.path()); }
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::*;
@@ -74,6 +106,7 @@ mod imp {
         HOTKEY_OK.store(RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 'C' as u32).is_ok(), Ordering::Relaxed);
         SetTimer(h, 1, 20_000, None);
         let mut last = None;
+        let mut told = Default::default();
         let mut day = chrono::Local::now().date_naive();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
@@ -81,14 +114,16 @@ mod imp {
                 let now = chrono::Local::now().date_naive();
                 if now != day { day = now; if let Some(c) = CTX.get() { c.request_repaint(); } }
                 let t = SHARED.get().and_then(|s| s.lock().ok().and_then(|d| due_now(&mut last, chrono::Local::now().naive_local(), &d)));
-                if let Some(t) = t { balloon(h, inst, &t); }
+                if let Some(t) = t { balloon(h, inst, "Hari ini masih ada", &t); }
+                let p = SHARED.get().and_then(|s| s.lock().ok().map(|d| posts_now(&mut told, chrono::Local::now().naive_local(), &d))).unwrap_or_default();
+                if !p.is_empty() { balloon(h, inst, "Waktunya posting", &p.join("\n")); if let Some(c) = CTX.get() { c.request_repaint(); } }
             }
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
         }
         Ok(())
     }
-    unsafe fn balloon(h: HWND, inst: HINSTANCE, text: &str) {
+    unsafe fn balloon(h: HWND, inst: HINSTANCE, title: &str, text: &str) {
         let mut n = tray(h);
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = TRAY;
@@ -96,7 +131,7 @@ mod imp {
         fill(&mut n.szTip, "Kerjain");
         let _ = Shell_NotifyIconW(NIM_ADD, &n);
         n.uFlags |= NIF_INFO;
-        fill(&mut n.szInfoTitle, "Hari ini masih ada");
+        fill(&mut n.szInfoTitle, title);
         fill(&mut n.szInfo, text);
         let _ = Shell_NotifyIconW(NIM_MODIFY, &n);
     }
@@ -114,6 +149,15 @@ mod imp {
         }
     }
     pub fn open_dir(p: &std::path::Path) { let _ = std::process::Command::new("explorer").arg(p).spawn(); }
+    /// Buka foldernya dengan berkas ini terpilih.
+    pub fn show_file(f: &str) {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer").raw_arg(format!("/select,\"{f}\"")).spawn();
+    }
+    pub fn pick_files() -> Vec<String> {
+        rfd::FileDialog::new().set_title("Pilih video atau foto").add_filter("Video dan foto", &["mp4", "mov", "m4v", "webm", "avi", "mkv", "jpg", "jpeg", "png", "webp", "heic"]).add_filter("Semua", &["*"])
+            .pick_files().unwrap_or_default().into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+    }
 }
 #[cfg(not(windows))]
 mod imp {
@@ -121,12 +165,27 @@ mod imp {
     pub fn only_one() -> bool { true }
     pub fn start(cc: &eframe::CreationContext) { let _ = CTX.set(cc.egui_ctx.clone()); let _ = OWNER.load(Ordering::Relaxed); }
     pub fn open_dir(p: &std::path::Path) { let _ = std::process::Command::new("xdg-open").arg(p).spawn(); }
+    pub fn show_file(f: &str) { eprintln!("tunjukkan {f}"); }
+    pub fn pick_files() -> Vec<String> { vec![] }
 }
 pub use imp::*;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn posting_diingatkan_sekali() {
+        use crate::data::{Post, Target};
+        let at = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap().and_hms_opt(19, 0, 0).unwrap();
+        let mut d = Data { posts: vec![Post { id: 1, title: "a".into(), at: Some(at), targets: vec![Target::default()], ..Default::default() }], ..Default::default() };
+        let mut told = Default::default();
+        let min = chrono::Duration::minutes(1);
+        assert!(posts_now(&mut told, at - min, &d).is_empty());
+        assert_eq!(posts_now(&mut told, at, &d), ["a"]);
+        assert!(posts_now(&mut told, at + min, &d).is_empty());
+        d.posts[0].at = Some(at + min * 5); // dijadwalkan ulang: diingatkan lagi
+        assert_eq!(posts_now(&mut told, at + min * 5, &d), ["a"]);
+    }
     #[test]
     fn pengingat_sekali_per_jam() {
         let d = Data { remind: vec![6, 12, 20], routines: vec![Default::default()], ..Default::default() };

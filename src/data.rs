@@ -1,6 +1,6 @@
 //! Isi aplikasi, cara menyimpannya, dan pembaca kalimat tugas.
 
-use chrono::{Datelike, Duration, Months, NaiveDate};
+use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -56,19 +56,48 @@ pub struct Note { pub id: Id, pub text: String, pub at: Option<NaiveDate> }
 #[serde(default)]
 pub struct Tag { pub id: Id, pub name: String, pub color: Rgb }
 
+/// Catatan di dalam proyek
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Memo { pub id: Id, pub project: Id, pub title: String, pub text: String, pub at: Option<NaiveDate> }
+
+#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum Site { #[default] Ig, Tt }
+
+/// Satu akun IG atau TikTok milik sebuah `Tag` di `accounts`.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Social { pub id: Id, pub account: Id, pub site: Site, pub user: String, /** Nama folder profil browsernya */ pub profile: String, pub opened: bool }
+
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Target { pub social: Id, /** Kosong = pakai caption utama */ pub caption: String, pub done: Option<NaiveDate> }
+
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Post { pub id: Id, pub title: String, pub caption: String, pub files: Vec<String>, pub at: Option<NaiveDateTime>, pub targets: Vec<Target>, pub content: Option<Id> }
+impl Post {
+    pub fn finished(&self) -> bool { !self.targets.is_empty() && self.targets.iter().all(|t| t.done.is_some()) }
+    pub fn name(&self) -> String {
+        if !self.title.trim().is_empty() { return self.title.trim().into(); }
+        self.caption.lines().map(str::trim).find(|l| !l.is_empty()).map(String::from).or_else(|| self.files.first().map(|f| f.rsplit(['/', '\\']).next().unwrap_or(f).into())).unwrap_or("Tanpa judul".into())
+    }
+    pub fn caption_for(&self, k: usize) -> String { let c = &self.targets[k].caption; if c.trim().is_empty() { self.caption.clone() } else { c.clone() } }
+}
+
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Data {
     pub next: Id,
     pub cats: Vec<Tag>, pub accounts: Vec<Tag>, pub tasks: Vec<Task>, pub projects: Vec<Project>, pub routines: Vec<Routine>,
-    pub waits: Vec<Wait>, pub contents: Vec<Content>, pub ideas: Vec<Idea>, pub inbox: Vec<Note>,
+    pub waits: Vec<Wait>, pub contents: Vec<Content>, pub ideas: Vec<Idea>, pub inbox: Vec<Note>, pub socials: Vec<Social>, pub posts: Vec<Post>, pub memos: Vec<Memo>,
     /// Jam pengingat, 0-23
     pub remind: Vec<u32>,
 }
 
 pub trait HasId { fn id(&self) -> Id; }
 macro_rules! has_id { ($($t:ty),*) => { $(impl HasId for $t { fn id(&self) -> Id { self.id } })* } }
-has_id!(Task, Project, Routine, Wait, Content, Idea, Note, Tag);
+has_id!(Task, Project, Routine, Wait, Content, Idea, Note, Tag, Social, Post, Memo);
 /// Ganti yang ber-id sama, atau tambahkan.
 pub fn put<T: HasId>(v: &mut Vec<T>, x: T) {
     match v.iter_mut().find(|y| y.id() == x.id()) { Some(y) => *y = x, None => v.push(x) }
@@ -162,10 +191,16 @@ impl Data {
     }
     pub fn due_waits(&self, today: NaiveDate) -> Vec<&Wait> { self.waits.iter().filter(|w| w.done.is_none() && w.due.is_some_and(|d| d <= today)).collect() }
     pub fn due_contents(&self, today: NaiveDate) -> Vec<&Content> { self.contents.iter().filter(|c| c.stage < LIVE && c.due.is_some_and(|d| d <= today)).collect() }
+    /// Posting hari ini atau yang sudah lewat tapi belum tayang.
+    pub fn due_posts(&self, today: NaiveDate) -> Vec<&Post> {
+        let mut v: Vec<_> = self.posts.iter().filter(|p| !p.finished() && p.at.is_some_and(|a| a.date() <= today)).collect();
+        v.sort_by_key(|p| p.at);
+        v
+    }
     /// Kalimat pengingat; None kalau tidak ada yang perlu dikerjakan.
     pub fn summary(&self, today: NaiveDate) -> Option<String> {
         let mut p = vec![];
-        for (n, t) in [(self.due_tasks(today).len(), "tugas"), (self.due_contents(today).len(), "konten"), (self.due_waits(today).len(), "perlu ditagih"), (self.routines.iter().filter(|r| r.kind == Kind::Daily && !r.met(today)).count(), "rutinitas")] {
+        for (n, t) in [(self.due_tasks(today).len(), "tugas"), (self.due_posts(today).len(), "posting"), (self.due_contents(today).len(), "konten"), (self.due_waits(today).len(), "perlu ditagih"), (self.routines.iter().filter(|r| r.kind == Kind::Daily && !r.met(today)).count(), "rutinitas")] {
             if n > 0 { p.push(format!("{n} {t}")); }
         }
         (!p.is_empty()).then(|| p.join(", "))
