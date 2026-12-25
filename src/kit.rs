@@ -100,7 +100,7 @@ pub fn icon_btn(ui: &mut Ui, g: &str, tip: &str, c: Color32) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
     if resp.hovered() { ui.painter().rect_filled(r, 10.0, FILL); }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, g, reg(17.0), c);
-    resp.on_hover_text(tip)
+    if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }
 pub fn card() -> egui::Frame { egui::Frame::new().fill(Color32::WHITE).corner_radius(16).inner_margin(Margin::symmetric(16, 12)) }
 /// Kartu berisi baris-baris; tepinya ditangani tiap baris.

@@ -54,7 +54,7 @@ pub struct Note { pub id: Id, pub text: String, pub at: Option<NaiveDate> }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Tag { pub id: Id, pub name: String, pub color: Rgb }
+pub struct Tag { pub id: Id, pub name: String, pub color: Rgb, /** Foto pilihan sendiri; kosong = ikut foto akun yang login */ #[serde(skip_serializing_if = "String::is_empty")] pub photo: String }
 
 /// Catatan di dalam proyek
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -169,8 +169,8 @@ impl Data {
     pub fn first() -> Self { serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/awal.json"))).unwrap_or_else(|_| Self::sample()) }
     fn sample() -> Self {
         let mut d = Data { remind: vec![6, 12, 20], ..Default::default() };
-        for (n, c) in [("Kuliah", 3), ("Kerja", 0), ("Pribadi", 2)] { let id = d.id(); d.cats.push(Tag { id, name: n.into(), color: COLORS[c] }); }
-        for (n, c) in [("Instagram", 4), ("TikTok", 6)] { let id = d.id(); d.accounts.push(Tag { id, name: n.into(), color: COLORS[c] }); }
+        for (n, c) in [("Kuliah", 3), ("Kerja", 0), ("Pribadi", 2)] { let id = d.id(); d.cats.push(Tag { id, name: n.into(), color: COLORS[c], ..Default::default() }); }
+        for (n, c) in [("Instagram", 4), ("TikTok", 6)] { let id = d.id(); d.accounts.push(Tag { id, name: n.into(), color: COLORS[c], ..Default::default() }); }
         let id = d.id();
         d.routines.push(Routine { id, name: "Olahraga".into(), goal: 1, color: COLORS[2], ..Default::default() });
         d

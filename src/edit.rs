@@ -13,7 +13,7 @@ impl App {
         let today = self.today;
         let focus = std::mem::take(&mut self.focus);
         let (mut save, mut del, mut quit, mut ok) = (false, false, false, false);
-        let projects: Vec<Tag> = self.d.projects.iter().filter(|p| !p.closed).map(|p| Tag { id: p.id, name: p.name.clone(), color: p.color }).collect();
+        let projects: Vec<Tag> = self.d.projects.iter().filter(|p| !p.closed).map(|p| Tag { id: p.id, name: p.name.clone(), color: p.color, ..Default::default() }).collect();
         const W: f32 = 480.0;
         let mut plan = false;
         let r = modal("ubah", W).show(ctx, |ui| {
@@ -91,7 +91,19 @@ impl App {
                     field(ui, &mut p.title, "Judul (boleh kosong)", W);
                     main = self.post_editor(ui, p, W);
                 }
-                Edit::Account(t) | Edit::Cat(t) => {
+                Edit::Account(t) => {
+                    main = field(ui, &mut t.name, "Nama", W);
+                    form(ui, "Warna", |ui| pick_color(ui, &mut t.color));
+                    form(ui, "Foto", |ui| {
+                        if !t.photo.is_empty() { let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover()); self.photos.paint(ui, r, &[&t.photo]); }
+                        if ui.button("Pilih foto").clicked() { if let Some(b) = crate::win::pick_files().first().and_then(|f| std::fs::read(f).ok()) {
+                            let n = format!("pilihan-{}", chrono::Local::now().timestamp_millis());
+                            if self.photos.put(&n, &b) { t.photo = n; } else { self.warn = Some("Foto itu tidak bisa dibaca. Pakai JPG, PNG, atau WebP.".into()); }
+                        } }
+                        if t.photo.is_empty() { ui.label(dim("ikut foto akun yang login")); } else if ui.add(quiet("Ikut akun yang login", ACCENT)).clicked() { t.photo.clear(); }
+                    });
+                }
+                Edit::Cat(t) => {
                     main = field(ui, &mut t.name, "Nama", W);
                     form(ui, "Warna", |ui| pick_color(ui, &mut t.color));
                 }
@@ -173,9 +185,10 @@ impl App {
             Edit::Idea(i) => d.ideas.retain(|x| x.id != i.id),
             Edit::Memo(m) => d.memos.retain(|x| x.id != m.id),
             Edit::Post(p) => d.posts.retain(|x| x.id != p.id),
-            Edit::Social(s) => { d.socials.retain(|x| x.id != s.id); for p in &mut d.posts { p.targets.retain(|t| t.social != s.id); } }
+            Edit::Social(s) => { crate::web::close(s.id); d.socials.retain(|x| x.id != s.id); for p in &mut d.posts { p.targets.retain(|t| t.social != s.id); } }
             Edit::Account(t) => {
                 let gone: Vec<Id> = d.socials.iter().filter(|s| s.account == t.id).map(|s| s.id).collect();
+                for g in &gone { crate::web::close(*g); }
                 d.socials.retain(|s| s.account != t.id);
                 for p in &mut d.posts { p.targets.retain(|x| !gone.contains(&x.social)); }
                 d.accounts.retain(|x| x.id != t.id);

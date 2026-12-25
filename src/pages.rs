@@ -42,6 +42,7 @@ impl App {
             Page::Ideas => self.ideas_page(ui, &mut acts),
             Page::Accounts => self.accounts_page(ui, &mut acts),
             Page::Schedule => self.schedule_page(ui, &mut acts),
+            Page::Web => self.web_page(ui),
             Page::Settings => self.settings_page(ui, &mut acts),
         }
         for a in acts { self.apply(ui.ctx(), a); }

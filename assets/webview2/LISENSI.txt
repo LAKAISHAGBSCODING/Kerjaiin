@@ -1,0 +1,3 @@
+WebView2Loader.dll adalah bagian dari Microsoft Edge WebView2 SDK.
+Copyright (C) Microsoft Corporation. All rights reserved.
+Ketentuannya ada di paket NuGet Microsoft.Web.WebView2.

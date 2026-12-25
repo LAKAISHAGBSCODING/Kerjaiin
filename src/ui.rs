@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Page { Today, Inbox, Tasks, Projects, Waits, Routines, Board, Ideas, Accounts, Schedule, Settings }
+pub enum Page { Today, Inbox, Tasks, Projects, Waits, Routines, Board, Ideas, Accounts, Schedule, Web, Settings }
 
 const MENU: [(&str, &[(Page, &str, &str, Rgb)]); 3] = [
     ("", &[(Page::Today, fi::SUN, "Hari ini", [255, 149, 0]), (Page::Inbox, fi::TRAY, "Kotak masuk", [142, 142, 147])]),
@@ -35,6 +35,9 @@ pub struct App {
     pub find: String,
     capture: Option<String>,
     pub drag: Option<Id>,
+    /// Akun yang sedang dibuka, kotak halamannya, dan (posting, tujuan) yang sedang dikerjakan
+    pub photos: crate::foto::Photos,
+    pub web: Option<Id>, pub web_rect: Option<Rect>, pub web_post: Option<(Id, usize)>,
     /// Posting yang jendelanya terbuka
     pub posting: Option<Id>, pub as_list: bool, pub memos: bool, pub month: Option<NaiveDate>,
 }
@@ -51,12 +54,12 @@ impl App {
     fn new() -> Self {
         let l = load();
         // Bersihkan login milik akun yang sudah dilepas. Dilewati kalau datanya sedang bermasalah.
-        if l.can_save && l.note.is_none() { win::clean_profiles(&l.data.socials.iter().map(|s| s.profile.clone()).collect::<Vec<_>>()); }
+        if l.can_save && l.note.is_none() { win::clean_profiles(&l.data.socials.iter().map(|s| s.profile.clone()).collect::<Vec<_>>()); crate::foto::clean(&l.data.socials.iter().map(|s| s.profile.clone()).chain(l.data.accounts.iter().map(|a| a.photo.clone())).collect::<Vec<_>>()); }
         let _ = win::SHARED.set(Arc::new(Mutex::new(l.data.clone())));
         App {
             // Data awal belum ada di disk, jadi dibuat berbeda supaya langsung tersimpan.
             saved: Data::default(), d: l.data, can_save: l.can_save, warn: l.note, page: Page::Today, today: chrono::Local::now().date_naive(), edit: None, edit_new: false, last_id: None, edit_from: None, focus: false,
-            toast: None, quick: String::new(), cat: None, acc: None, show_done: false, show_closed: false, open_project: None, find: String::new(), capture: None, drag: None, posting: None, as_list: false, memos: false, month: None,
+            toast: None, quick: String::new(), cat: None, acc: None, show_done: false, show_closed: false, open_project: None, find: String::new(), capture: None, drag: None, photos: Default::default(), web: None, web_rect: None, web_post: None, posting: None, as_list: false, memos: false, month: None,
         }
     }
     pub fn say(&mut self, ctx: &egui::Context, t: impl Into<String>, undo: Option<Data>) {
@@ -203,6 +206,7 @@ impl eframe::App for App {
             if n { self.capture = Some(String::new()); }
             if z { if let Some(d) = self.toast.as_mut().and_then(|t| t.undo.take()) { self.d = *d; self.toast = None; } }
         }
+        for (id, m) in crate::web::mail() { self.got_profile(id, &m); }
         let f = egui::Frame::new();
         egui::SidePanel::left("menu").exact_width(232.0).resizable(false).frame(f.fill(SIDE).inner_margin(Margin::symmetric(12, 0))).show(ctx, |ui| self.sidebar(ui));
         egui::CentralPanel::default().frame(f.fill(BG).inner_margin(Margin { left: 22, right: 22, top: 0, bottom: 0 })).show(ctx, |ui| {
@@ -225,6 +229,13 @@ impl eframe::App for App {
         self.capture_box(ctx);
         self.toast_view(ctx);
         resize_edges(ctx);
+        // Halaman web selalu di atas gambar egui, jadi disembunyikan selama ada jendela isian.
+        let busy = self.posting.is_some() || self.edit.is_some() || self.capture.is_some();
+        let k = ctx.pixels_per_point();
+        let px = |r: Rect| [r.left(), r.top(), r.right(), r.bottom()].map(|v| (v * k).round() as i32);
+        let rect = self.web_rect.take().filter(|_| self.page == Page::Web && !busy);
+        crate::web::place(self.web.zip(rect.map(px)));
         self.keep(ctx);
     }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { crate::web::close_all(); }
 }

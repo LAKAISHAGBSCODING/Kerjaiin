@@ -1,7 +1,7 @@
 //! Akun IG & TikTok dan jadwal posting. Tiap akun punya profil browser sendiri, jadi loginnya tidak tercampur
 //! dan Kerjain tidak pernah melihat kata sandinya.
 
-use crate::{data::*, edit::Edit, kit::*, pages::{scroll, tag_act, Act}, ui::{App, Page}, win};
+use crate::{data::*, edit::Edit, kit::*, pages::{scroll, tag_act, Act}, ui::{App, Page}, web, win};
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, Timelike};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -31,13 +31,101 @@ impl App {
 
     pub fn open_social(&mut self, id: Id, go: Go) {
         let Some(s) = self.d.socials.iter_mut().find(|s| s.id == id) else { return };
-        match win::open_site(&s.profile, &link(s, go)) { Ok(()) => s.opened = true, Err(e) => self.warn = Some(e) }
+        s.opened = true;
+        // Pindah akun tidak memuat ulang: halamannya kembali persis seperti ditinggalkan.
+        web::open(id, &s.profile, &link(s, go), go != Go::Home);
+        if self.page != Page::Web { self.go(Page::Web); }
+        self.web = Some(id);
+    }
+
+    /// Halaman satu akun: bar tipis di atas, sisanya situsnya. Kotaknya disimpan untuk dipasang di akhir gambar.
+    pub fn web_page(&mut self, ui: &mut Ui) {
+        let Some(s) = get(&self.d.socials, self.web).cloned() else { self.go(Page::Accounts); return };
+        let (mut go, mut outside) = (None, false);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            if icon_btn(ui, ic::ARROW_LEFT, "", INK).clicked() { web::back(s.id); }
+            if icon_btn(ui, ic::ARROW_CLOCKWISE, "", INK).clicked() { web::reload(s.id); }
+            ui.add_space(4.0);
+            ui.label(RichText::new(site_icon(s.site)).font(full(20.0)).color(site_color(s.site)));
+            let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+            if !self.photos.paint(ui, r, &[&s.profile]) { ui.painter().circle_filled(r.center(), 5.0, get(&self.d.accounts, Some(s.account)).map_or(MUTED, |a| rgb(a.color))); }
+            ui.label(bold(self.social_name(&s)).size(15.5));
+            ui.add_space(8.0);
+            for (t, g) in [("Beranda", None), ("Komentar", Some(Go::Comments)), ("Pesan", Some(Go::Messages)), ("Upload", Some(Go::Upload))] {
+                if ui.add(Button::new(RichText::new(t).size(13.5)).corner_radius(17)).clicked() { go = Some(g.unwrap_or(Go::Home)); }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(quiet(&format!("{}  Jendela terpisah", ic::ARROW_SQUARE_OUT), MUTED)).clicked() { outside = true; });
+        });
+        if let Some(g) = go { web::open(s.id, &s.profile, &link(&s, g), true); }
+        self.posting_bar(ui, s.id);
+        let st = web::status(s.id);
+        if let web::Status::Failed(e) = &st {
+            ui.add_space(10.0);
+            empty(ui, fi::WARNING_CIRCLE, e, "Akunnya tetap bisa dipakai lewat jendela terpisah.");
+            ui.horizontal(|ui| {
+                if ui.add(primary("Coba lagi")).clicked() { web::reload(s.id); }
+                if ui.button("Buka di jendela terpisah").clicked() { outside = true; }
+            });
+        } else if st == web::Status::Loading {
+            ui.add_space(10.0);
+            empty(ui, site_icon(s.site), &format!("Membuka {}...", site_name(s.site)), "");
+        }
+        if outside { if let Err(e) = win::open_site(&s.profile, &link(&s, Go::Home)) { self.warn = Some(e); } }
+        // Sisakan tepi untuk mengubah ukuran jendela, dan tempat untuk pesan di bawah.
+        let r = ui.ctx().screen_rect();
+        let low = if self.toast.is_some() { 66.0 } else { 6.0 };
+        self.web_rect = Some(Rect::from_min_max(pos2(233.0, ui.cursor().top() + 2.0), pos2(r.right() - 6.0, r.bottom() - low)));
+    }
+    /// Pengantar posting di atas halaman upload.
+    fn posting_bar(&mut self, ui: &mut Ui, social: Id) {
+        let Some((id, k)) = self.web_post else { return };
+        let Some(p) = get(&self.d.posts, Some(id)).filter(|p| p.targets.get(k).is_some_and(|t| t.social == social)).cloned() else { return };
+        let (mut close, mut done) = (false, false);
+        egui::Frame::new().fill(PICK).corner_radius(12).inner_margin(Margin::symmetric(12, 5)).show(ui, |ui| ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icon_btn(ui, ic::X, "", MUTED).clicked() { close = true; }
+                if ui.add(primary("Sudah tayang")).clicked() { done = true; }
+                if !p.files.is_empty() && ui.add(Button::new("Tunjukkan berkas").fill(Color32::WHITE)).clicked() { if let Some(f) = p.files.iter().find(|f| std::path::Path::new(f).exists()) { win::show_file(f); } }
+                if ui.add(Button::new("Salin caption").fill(Color32::WHITE)).clicked() { ui.ctx().copy_text(p.caption_for(k)); }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(bold(p.name())).truncate()));
+            });
+        }));
+        if done { self.mark_post(ui.ctx(), id, k); }
+        if close || done {
+            self.web_post = None;
+            // Masih ada tujuan lain: kembali ke daftarnya.
+            if done && get(&self.d.posts, Some(id)).is_some_and(|p| !p.finished()) { self.posting = Some(id); }
+        }
+    }
+    fn mark_post(&mut self, ctx: &egui::Context, id: Id, k: usize) {
+        let was = self.d.clone();
+        let today = self.today;
+        let Some(x) = self.d.posts.iter_mut().find(|x| x.id == id) else { return };
+        x.targets[k].done = if x.targets[k].done.is_some() { None } else { Some(today) };
+        if x.finished() {
+            if let Some(c) = x.content.and_then(|c| self.d.contents.iter_mut().find(|y| y.id == c)) { c.stage = LIVE; c.posted = Some(today); }
+            self.posting = None;
+            self.say(ctx, "Tayang di semua akun!", Some(was));
+        }
     }
     /// Klik pertama: buat ruang loginnya lalu buka halaman resminya.
     pub fn add_social(&mut self, account: Id, site: Site) {
         let id = self.d.id();
         self.d.socials.push(Social { id, account, site, profile: format!("akun-{}-{id}", chrono::Local::now().timestamp_millis()), ..Default::default() });
         self.open_social(id, Go::Home);
+    }
+    /// Foto dan nama pengguna dari halaman yang sudah login.
+    pub fn got_profile(&mut self, id: Id, msg: &str) {
+        let Some((user, photo)) = crate::foto::read(msg) else { return };
+        let Some(s) = self.d.socials.iter_mut().find(|s| s.id == id) else { return };
+        if s.user.trim().is_empty() && !user.is_empty() { s.user = user; }
+        if let Some(b) = photo { self.photos.put(&s.profile, &b); }
+    }
+    /// Foto sebuah akun: pilihan sendiri, lalu IG, lalu TikTok.
+    fn account_photo(&mut self, ui: &Ui, r: Rect, a: &Tag) -> bool {
+        let find = |site| self.d.socials.iter().find(|s| s.account == a.id && s.site == site).map_or("", |s| &s.profile);
+        self.photos.paint(ui, r, &[&a.photo, find(Site::Ig), find(Site::Tt)])
     }
     fn social_name(&self, s: &Social) -> String {
         let n = get(&self.d.accounts, Some(s.account)).map_or("Akun", |a| &a.name);
@@ -48,18 +136,20 @@ impl App {
     pub fn switcher(&mut self, ui: &mut Ui) {
         let mut open = None;
         let mut page = false;
-        for a in &self.d.accounts {
+        for a in self.d.accounts.clone() {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
             if resp.hovered() { ui.painter().rect_filled(r, 10.0, FILL); }
-            ui.painter().circle_filled(pos2(r.left() + 14.0, r.center().y), 5.0, rgb(a.color));
-            line_text(ui.painter(), pos2(r.left() + 28.0, r.center().y), &a.name, reg(14.0), INK, r.width() - 28.0 - if self.d.socials.iter().any(|s| s.account == a.id) { 70.0 } else { 54.0 }, false);
+            let here = self.page == Page::Web && get(&self.d.socials, self.web).is_some_and(|s| s.account == a.id);
+            if here { ui.painter().rect_filled(r, 10.0, PICK); }
+            if !self.account_photo(ui, Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(22.0, 22.0)), &a) { ui.painter().circle_filled(pos2(r.left() + 17.0, r.center().y), 5.0, rgb(a.color)); }
+            line_text(ui.painter(), pos2(r.left() + 35.0, r.center().y), &a.name, reg(14.0), INK, r.width() - 35.0 - if self.d.socials.iter().any(|s| s.account == a.id) { 70.0 } else { 54.0 }, false);
             let mut any = false;
             for (k, site) in [Site::Tt, Site::Ig].into_iter().enumerate() {
                 let Some(s) = self.d.socials.iter().find(|s| s.account == a.id && s.site == site) else { continue };
                 any = true;
                 let b = Rect::from_center_size(pos2(r.right() - 18.0 - k as f32 * 32.0, r.center().y), vec2(28.0, 28.0));
-                let q = ui.interact(b, ui.id().with(("ganti", s.id)), Sense::click()).on_hover_text(format!("Buka {} {}", site_name(site), self.social_name(s)));
-                if q.hovered() { ui.painter().rect_filled(b, 8.0, Color32::WHITE); }
+                let q = ui.interact(b, ui.id().with(("ganti", s.id)), Sense::click());
+                if q.hovered() || (here && self.web == Some(s.id)) { ui.painter().rect_filled(b, 8.0, Color32::WHITE); }
                 ui.painter().text(b.center(), Align2::CENTER_CENTER, site_icon(site), full(18.0), site_color(site));
                 if q.clicked() { open = Some(s.id); }
             }
@@ -74,13 +164,15 @@ impl App {
         if self.header(ui, "Akun", "Masuk sekali per akun. Setelah itu tinggal klik untuk pindah.", Some("Akun baru")) { acts.push(Act::New(Edit::Account(Tag { color: BLUE, ..Default::default() }))); }
         scroll("akun").show(ui, |ui| {
             if self.d.accounts.is_empty() { empty(ui, fi::USER_CIRCLE, "Belum ada akun", "Tambahkan nama akunnya dulu, lalu masuk ke IG atau TikTok."); }
-            for a in &self.d.accounts {
+            for a in &self.d.accounts.clone() {
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                        ui.painter().rect_filled(r, 10.0, rgb(a.color));
-                        ui.painter().text(r.center(), Align2::CENTER_CENTER, a.name.chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(17.0), Color32::WHITE);
+                        if !self.account_photo(ui, r, a) {
+                            ui.painter().circle_filled(r.center(), 17.0, rgb(a.color));
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, a.name.chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(16.0), Color32::WHITE);
+                        }
                         ui.label(bold(&a.name).size(15.5));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama dan warna", MUTED).clicked() { acts.push(Act::Edit(Edit::Account(a.clone()))); });
                     });
@@ -238,7 +330,7 @@ impl App {
                     });
                 }));
             }
-            ui.label(dim("Posting: caption tersalin, berkas ditunjukkan di Explorer, dan akunnya terbuka. Tinggal tarik berkasnya, tempel caption, lalu centang."));
+            ui.label(dim("Posting: caption tersalin, berkas ditunjukkan di Explorer, dan akunnya terbuka. Tinggal tarik berkasnya, tempel caption, lalu tekan Sudah tayang."));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if ui.button("Ubah").clicked() { edit = true; }
@@ -249,19 +341,10 @@ impl App {
             ctx.copy_text(p.caption_for(k));
             if let Some(f) = p.files.iter().find(|f| std::path::Path::new(f).exists()) { win::show_file(f); }
             self.open_social(p.targets[k].social, Go::Upload);
+            (self.web_post, self.posting) = (Some((id, k)), None);
+            return;
         }
-        if let Some(k) = mark {
-            let was = self.d.clone();
-            let today = self.today;
-            if let Some(x) = self.d.posts.iter_mut().find(|x| x.id == id) {
-                x.targets[k].done = if x.targets[k].done.is_some() { None } else { Some(today) };
-                if x.finished() {
-                    if let Some(c) = x.content.and_then(|c| self.d.contents.iter_mut().find(|y| y.id == c)) { c.stage = LIVE; c.posted = Some(today); }
-                    self.posting = None;
-                    self.say(ctx, "Tayang di semua akun!", Some(was));
-                }
-            }
-        }
+        if let Some(k) = mark { self.mark_post(ctx, id, k); }
         if edit { self.posting = None; self.start_edit(Edit::Post(p), false); } else if close || r.should_close() { self.posting = None; }
     }
 

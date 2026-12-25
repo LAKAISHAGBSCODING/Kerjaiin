@@ -28,17 +28,24 @@ pub fn posts_now(told: &mut std::collections::HashSet<(u64, chrono::NaiveDateTim
     d.posts.iter().filter(|p| !p.finished()).filter_map(|p| { let a = p.at?; (a <= now && told.insert((p.id, a))).then(|| p.name()) }).collect()
 }
 
-fn browser_dir() -> std::path::PathBuf {
-    if std::env::var_os("KERJAIN_DATA").is_some() { return crate::data::dir().join("browser"); }
-    // Di folder lokal: isinya besar dan tidak perlu ikut roaming atau cadangan.
-    std::env::var_os("LOCALAPPDATA").map_or_else(crate::data::dir, |p| std::path::PathBuf::from(p).join("Kerjain")).join("browser")
+/// Folder lokal: isinya besar dan tidak perlu ikut roaming atau cadangan.
+pub fn local_dir() -> std::path::PathBuf {
+    if std::env::var_os("KERJAIN_DATA").is_some() { return crate::data::dir(); }
+    std::env::var_os("LOCALAPPDATA").map_or_else(crate::data::dir, |p| std::path::PathBuf::from(p).join("Kerjain"))
 }
+pub fn web_dir() -> std::path::PathBuf { local_dir().join("webview") }
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn owner() -> isize { OWNER.load(Ordering::Relaxed) }
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn repaint() { if let Some(c) = CTX.get() { c.request_repaint(); } }
+
+fn browser_dir() -> std::path::PathBuf { local_dir().join("browser") }
 fn browser() -> Option<std::path::PathBuf> {
     if let Some(p) = std::env::var_os("KERJAIN_BROWSER") { return Some(p.into()); }
     let roots = ["ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"].iter().filter_map(|k| std::env::var_os(k)).map(std::path::PathBuf::from).collect::<Vec<_>>();
     ["Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe"].iter().flat_map(|e| roots.iter().map(move |r| r.join(e))).find(|p| p.exists())
 }
-/// Buka alamat di ruang login milik satu akun.
+/// Cadangan: buka alamat di jendela Edge atau Chrome terpisah, dengan ruang login sendiri.
 pub fn open_site(profile: &str, url: &str) -> Result<(), String> {
     let b = browser().ok_or("Microsoft Edge atau Google Chrome tidak ditemukan di laptop ini.")?;
     std::process::Command::new(b)
@@ -48,7 +55,7 @@ pub fn open_site(profile: &str, url: &str) -> Result<(), String> {
 }
 /// Hapus login yang akunnya sudah tidak ada. Hanya folder buatan Kerjain (akun-...) yang disentuh.
 pub fn clean_profiles(keep: &[String]) {
-    for e in std::fs::read_dir(browser_dir()).into_iter().flatten().flatten() {
+    for e in [browser_dir(), web_dir().join("EBWebView")].iter().flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten()) {
         let n = e.file_name().to_string_lossy().into_owned();
         if n.starts_with("akun-") && !keep.contains(&n) && e.file_type().is_ok_and(|t| t.is_dir()) { let _ = std::fs::remove_dir_all(e.path()); }
     }
