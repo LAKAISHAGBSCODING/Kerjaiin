@@ -16,3 +16,10 @@ def draw(s):
     b=io.BytesIO(); f.write_to_png(b); return Image.open(b).convert("RGBA")
 draw(64).save("assets/icon64.png")
 z=[16,20,24,32,40,48,64,128,256]; m=[draw(k) for k in z]; m[-1].save("assets/icon.ico",sizes=[(k,k) for k in z],append_images=m[:-1])
+# Ikon untuk HP: warnanya sampai ke tepi, karena sudutnya dipotong sendiri oleh HP.
+def phone(s):
+    f=c.ImageSurface(c.FORMAT_ARGB32,s,s); x=c.Context(f); x.scale(s/64,s/64)
+    g=c.LinearGradient(0,0,0,64); g.add_color_stop_rgb(0,.24,.62,1); g.add_color_stop_rgb(1,0,.40,.93); x.set_source(g); x.paint()
+    b=io.BytesIO(); f.write_to_png(b); base=Image.open(b).convert("RGBA")
+    k=round(s*.86); i=draw(k); p=(s-k)//2; out=base.copy(); out.alpha_composite(i,(p,p)); return out.convert("RGB")
+for k in (180,192,512): phone(k).save(f"hp/web/ikon-{k}.png")

@@ -8,7 +8,7 @@ use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, Timelike};
 pub enum Go { Home, Comments, Upload, Messages }
 
 pub fn site_icon(s: Site) -> &'static str { match s { Site::Ig => fi::INSTAGRAM_LOGO, Site::Tt => fi::TIKTOK_LOGO } }
-pub fn site_color(s: Site) -> Color32 { match s { Site::Ig => Color32::from_rgb(214, 41, 118), Site::Tt => Color32::from_rgb(40, 40, 44) } }
+pub fn site_color(s: Site) -> Color32 { match s { Site::Ig => Color32::from_rgb(214, 41, 118), Site::Tt => ink() } }
 pub fn site_name(s: Site) -> &'static str { match s { Site::Ig => "Instagram", Site::Tt => "TikTok" } }
 
 pub fn link(s: &Social, go: Go) -> String {
@@ -44,51 +44,58 @@ impl App {
         let (mut go, mut outside) = (None, false);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 5.0;
-            if icon_btn(ui, ic::ARROW_LEFT, "", INK).clicked() { web::back(s.id); }
-            if icon_btn(ui, ic::ARROW_CLOCKWISE, "", INK).clicked() { web::reload(s.id); }
+            if icon_btn(ui, ic::ARROW_LEFT, "", ink()).clicked() { web::back(s.id); }
+            if icon_btn(ui, ic::ARROW_CLOCKWISE, "", ink()).clicked() { web::reload(s.id); }
             ui.add_space(4.0);
             ui.label(RichText::new(site_icon(s.site)).font(full(20.0)).color(site_color(s.site)));
             let (r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-            if !self.photos.paint(ui, r, &[&s.profile]) { ui.painter().circle_filled(r.center(), 5.0, get(&self.d.accounts, Some(s.account)).map_or(MUTED, |a| rgb(a.color))); }
+            if !self.photos.paint(ui, r, &[&s.profile]) { ui.painter().circle_filled(r.center(), 5.0, get(&self.d.accounts, Some(s.account)).map_or(muted(), |a| rgb(a.color))); }
             ui.label(bold(self.social_name(&s)).size(15.5));
             ui.add_space(8.0);
             for (t, g) in [("Beranda", None), ("Komentar", Some(Go::Comments)), ("Pesan", Some(Go::Messages)), ("Upload", Some(Go::Upload))] {
                 if ui.add(Button::new(RichText::new(t).size(13.5)).corner_radius(17)).clicked() { go = Some(g.unwrap_or(Go::Home)); }
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(quiet(&format!("{}  Jendela terpisah", ic::ARROW_SQUARE_OUT), MUTED)).clicked() { outside = true; });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(quiet(&format!("{}  Jendela terpisah", ic::ARROW_SQUARE_OUT), muted())).clicked() { outside = true; });
         });
         if let Some(g) = go { web::open(s.id, &s.profile, &link(&s, g), true); }
+        self.pull_bar(ui);
         self.posting_bar(ui, s.id);
-        let st = web::status(s.id);
+        if self.web_body(ui, s.id, site_icon(s.site), site_name(s.site)) { outside = true; }
+        if outside { if let Err(e) = win::open_site(&s.profile, &link(&s, Go::Home)) { self.warn = Some(e); } }
+    }
+    /// Kotak halaman web beserta keadaan memuat dan gagalnya; true = minta dibuka di jendela terpisah.
+    pub fn web_body(&mut self, ui: &mut Ui, id: Id, icon: &str, name: &str) -> bool {
+        let mut outside = false;
+        let st = web::status(id);
         if let web::Status::Failed(e) = &st {
             ui.add_space(10.0);
-            empty(ui, fi::WARNING_CIRCLE, e, "Akunnya tetap bisa dipakai lewat jendela terpisah.");
+            empty(ui, fi::WARNING_CIRCLE, e, "Tetap bisa dipakai lewat jendela terpisah.");
             ui.horizontal(|ui| {
-                if ui.add(primary("Coba lagi")).clicked() { web::reload(s.id); }
+                if ui.add(primary("Coba lagi")).clicked() { web::reload(id); }
                 if ui.button("Buka di jendela terpisah").clicked() { outside = true; }
             });
         } else if st == web::Status::Loading {
             ui.add_space(10.0);
-            empty(ui, site_icon(s.site), &format!("Membuka {}...", site_name(s.site)), "");
+            empty(ui, icon, &format!("Membuka {}...", name), "");
         }
-        if outside { if let Err(e) = win::open_site(&s.profile, &link(&s, Go::Home)) { self.warn = Some(e); } }
         // Sisakan tepi untuk mengubah ukuran jendela, dan tempat untuk pesan di bawah.
         let r = ui.ctx().screen_rect();
         let low = if self.toast.is_some() { 66.0 } else { 6.0 };
-        self.web_rect = Some(Rect::from_min_max(pos2(233.0, ui.cursor().top() + 2.0), pos2(r.right() - 6.0, r.bottom() - low)));
+        self.web_rect = Some((id, Rect::from_min_max(pos2(if self.sheet_wide() { 6.0 } else { 233.0 }, ui.cursor().top() + 2.0), pos2(r.right() - 6.0, r.bottom() - low))));
+        outside
     }
     /// Pengantar posting di atas halaman upload.
     fn posting_bar(&mut self, ui: &mut Ui, social: Id) {
         let Some((id, k)) = self.web_post else { return };
         let Some(p) = get(&self.d.posts, Some(id)).filter(|p| p.targets.get(k).is_some_and(|t| t.social == social)).cloned() else { return };
         let (mut close, mut done) = (false, false);
-        egui::Frame::new().fill(PICK).corner_radius(12).inner_margin(Margin::symmetric(12, 5)).show(ui, |ui| ui.horizontal(|ui| {
+        egui::Frame::new().fill(pick()).corner_radius(12).inner_margin(Margin::symmetric(12, 5)).show(ui, |ui| ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_btn(ui, ic::X, "", MUTED).clicked() { close = true; }
+                if icon_btn(ui, ic::X, "", muted()).clicked() { close = true; }
                 if ui.add(primary("Sudah tayang")).clicked() { done = true; }
-                if !p.files.is_empty() && ui.add(Button::new("Tunjukkan berkas").fill(Color32::WHITE)).clicked() { if let Some(f) = p.files.iter().find(|f| std::path::Path::new(f).exists()) { win::show_file(f); } }
-                if ui.add(Button::new("Salin caption").fill(Color32::WHITE)).clicked() { ui.ctx().copy_text(p.caption_for(k)); }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(bold(p.name())).truncate()));
+                if !p.files.is_empty() && ui.add(Button::new("Tunjukkan berkas").fill(surface())).clicked() { if let Some(f) = p.files.iter().find(|f| std::path::Path::new(f).exists()) { win::show_file(f); } }
+                if ui.add(Button::new("Salin caption").fill(surface())).clicked() { ui.ctx().copy_text(p.caption_for(k)); }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(bold(hid(&p.name()))).truncate()));
             });
         }));
         if done { self.mark_post(ui.ctx(), id, k); }
@@ -105,6 +112,15 @@ impl App {
         x.targets[k].done = if x.targets[k].done.is_some() { None } else { Some(today) };
         if x.finished() {
             if let Some(c) = x.content.and_then(|c| self.d.contents.iter_mut().find(|y| y.id == c)) { c.stage = LIVE; c.posted = Some(today); }
+            else {
+                // Posting yang tidak berasal dari papan tetap masuk laporan, satu per akun.
+                let title: String = x.name().chars().take(80).collect();
+                let mut to: Vec<Id> = x.targets.iter().filter_map(|t| get(&self.d.socials, Some(t.social))).map(|s| s.account).collect();
+                to.sort(); to.dedup();
+                let first = self.d.next + 1;
+                if !to.is_empty() { x.content = Some(first); }
+                for a in to { let n = self.d.id(); self.d.contents.push(Content { id: n, title: title.clone(), account: Some(a), stage: LIVE, posted: Some(today), ..Default::default() }); }
+            }
             self.posting = None;
             self.say(ctx, "Tayang di semua akun!", Some(was));
         }
@@ -128,8 +144,8 @@ impl App {
         self.photos.paint(ui, r, &[&a.photo, find(Site::Ig), find(Site::Tt)])
     }
     fn social_name(&self, s: &Social) -> String {
-        let n = get(&self.d.accounts, Some(s.account)).map_or("Akun", |a| &a.name);
-        if s.user.trim().is_empty() { n.into() } else { format!("@{}", s.user.trim().trim_start_matches('@')) }
+        let n = get(&self.d.accounts, Some(s.account)).map_or("Akun".into(), |a| label(&self.d.accounts, a.id, "Akun", &a.name));
+        if is_samar() || s.user.trim().is_empty() { n } else { format!("@{}", s.user.trim().trim_start_matches('@')) }
     }
 
     /// Ganti akun dari menu kiri: satu klik, dari halaman mana pun.
@@ -137,23 +153,23 @@ impl App {
         let mut open = None;
         let mut page = false;
         for a in self.d.accounts.clone() {
-            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-            if resp.hovered() { ui.painter().rect_filled(r, 10.0, FILL); }
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+            if resp.hovered() { ui.painter().rect_filled(r, 10.0, fill()); }
             let here = self.page == Page::Web && get(&self.d.socials, self.web).is_some_and(|s| s.account == a.id);
-            if here { ui.painter().rect_filled(r, 10.0, PICK); }
+            if here { ui.painter().rect_filled(r, 10.0, pick()); }
             if !self.account_photo(ui, Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(22.0, 22.0)), &a) { ui.painter().circle_filled(pos2(r.left() + 17.0, r.center().y), 5.0, rgb(a.color)); }
-            line_text(ui.painter(), pos2(r.left() + 35.0, r.center().y), &a.name, reg(14.0), INK, r.width() - 35.0 - if self.d.socials.iter().any(|s| s.account == a.id) { 70.0 } else { 54.0 }, false);
+            line_text(ui.painter(), pos2(r.left() + 35.0, r.center().y), &label(&self.d.accounts, a.id, "Akun", &a.name), reg(14.0), ink(), r.width() - 35.0 - if self.d.socials.iter().any(|s| s.account == a.id) { 70.0 } else { 54.0 }, false);
             let mut any = false;
             for (k, site) in [Site::Tt, Site::Ig].into_iter().enumerate() {
                 let Some(s) = self.d.socials.iter().find(|s| s.account == a.id && s.site == site) else { continue };
                 any = true;
                 let b = Rect::from_center_size(pos2(r.right() - 18.0 - k as f32 * 32.0, r.center().y), vec2(28.0, 28.0));
                 let q = ui.interact(b, ui.id().with(("ganti", s.id)), Sense::click());
-                if q.hovered() || (here && self.web == Some(s.id)) { ui.painter().rect_filled(b, 8.0, Color32::WHITE); }
+                if q.hovered() || (here && self.web == Some(s.id)) { ui.painter().rect_filled(b, 8.0, surface()); }
                 ui.painter().text(b.center(), Align2::CENTER_CENTER, site_icon(site), full(18.0), site_color(site));
                 if q.clicked() { open = Some(s.id); }
             }
-            if !any { ui.painter().text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, "Masuk", reg(12.5), ACCENT); }
+            if !any { ui.painter().text(pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, "Masuk", reg(12.5), accent()); }
             if resp.clicked() && open.is_none() { page = true; }
         }
         if let Some(id) = open { self.open_social(id, Go::Home); } else if page { self.go(Page::Accounts); }
@@ -171,27 +187,27 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
                         if !self.account_photo(ui, r, a) {
                             ui.painter().circle_filled(r.center(), 17.0, rgb(a.color));
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, a.name.chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(16.0), Color32::WHITE);
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, label(&self.d.accounts, a.id, "", &a.name).trim().chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(16.0), Color32::WHITE);
                         }
-                        ui.label(bold(&a.name).size(15.5));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama dan warna", MUTED).clicked() { acts.push(Act::Edit(Edit::Account(a.clone()))); });
+                        ui.label(bold(label(&self.d.accounts, a.id, "Akun", &a.name)).size(15.5));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama dan warna", muted()).clicked() { acts.push(Act::Edit(Edit::Account(a.clone()))); });
                     });
                     for site in [Site::Ig, Site::Tt] {
                         let s = self.d.socials.iter().find(|s| s.account == a.id && s.site == site);
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(34.0, 36.0), Sense::hover());
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, site_icon(site), full(22.0), if s.is_some() { site_color(site) } else { Color32::from_rgb(174, 174, 184) });
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, site_icon(site), full(22.0), if s.is_some() { site_color(site) } else { faint() });
                             let (r, _) = ui.allocate_exact_size(vec2(190.0, 36.0), Sense::hover());
-                            let t = s.map_or(site_name(site).to_string(), |s| if s.user.is_empty() { site_name(site).into() } else { self.social_name(s) });
-                            line_text(ui.painter(), r.left_center(), &t, reg(14.5), if s.is_some() { INK } else { MUTED }, 186.0, false);
+                            let t = s.map_or(site_name(site).to_string(), |s| if s.user.is_empty() || is_samar() { site_name(site).into() } else { self.social_name(s) });
+                            line_text(ui.painter(), r.left_center(), &t, reg(14.5), if s.is_some() { ink() } else { muted() }, 186.0, false);
                             match s {
-                                None => if ui.add(Button::new(bold(format!("Masuk {}", site_name(site))).color(ACCENT)).fill(PICK)).clicked() { acts.push(Act::Connect(a.id, site)); },
+                                None => if ui.add(Button::new(bold(format!("Masuk {}", site_name(site))).color(accent())).fill(pick())).clicked() { acts.push(Act::Connect(a.id, site)); },
                                 Some(s) => {
                                     if ui.add(primary("Buka")).clicked() { acts.push(Act::Social(s.id, Go::Home)); }
                                     for (g, t, go) in [(ic::CHAT_CIRCLE, "Komentar", Go::Comments), (ic::ENVELOPE_SIMPLE, "Pesan", Go::Messages), (ic::UPLOAD_SIMPLE, "Upload", Go::Upload)] {
                                         if ui.button(format!("{g}  {t}")).clicked() { acts.push(Act::Social(s.id, go)); }
                                     }
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama pengguna atau lepas akun", MUTED).clicked() { acts.push(Act::Edit(Edit::Social(s.clone()))); });
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama pengguna atau lepas akun", muted()).clicked() { acts.push(Act::Edit(Edit::Social(s.clone()))); });
                                 }
                             }
                         });
@@ -213,15 +229,15 @@ impl App {
         let now = self.now();
         let names: Vec<String> = p.targets.iter().filter_map(|t| get(&self.d.socials, Some(t.social)).map(|s| format!("{} {}", if s.site == Site::Ig { "IG" } else { "TikTok" }, self.social_name(s)))).collect();
         let first = p.targets.iter().find_map(|t| get(&self.d.socials, Some(t.social)));
-        let c = first.and_then(|s| get(&self.d.accounts, Some(s.account))).map_or(MUTED, |a| rgb(a.color));
+        let c = first.and_then(|s| get(&self.d.accounts, Some(s.account))).map_or(muted(), |a| rgb(a.color));
         let at = p.at.unwrap_or(now);
         let late = !p.finished() && at < now;
         let n = p.targets.iter().filter(|t| t.done.is_some()).count();
         let mut sub = vec![(names.join(", "), deep(c))];
-        if !p.finished() && n > 0 { sub.insert(0, (format!("{n} dari {} sudah tayang", p.targets.len()), GREEN)); }
+        if !p.finished() && n > 0 { sub.insert(0, (format!("{n} dari {} sudah tayang", p.targets.len()), green())); }
         let t = format!("{}, {}", near(at.date(), self.today), clock(at));
-        let title = p.name();
-        if row(ui, ("posting", p.id), Row { title: &title, sub, badge: Some((first.map_or(fi::PAPER_PLANE_TILT, |s| site_icon(s.site)), c)), right: Some((t, if late { DANGER } else if at.date() == self.today { ACCENT } else { MUTED })), strike: p.finished(), last, ..Default::default() }).open {
+        let title = hid(&p.name());
+        if row(ui, ("posting", p.id), Row { title: &title, sub, badge: Some((first.map_or(fi::PAPER_PLANE_TILT, |s| site_icon(s.site)), c)), right: Some((t, if late { danger() } else if at.date() == self.today { accent() } else { muted() })), strike: p.finished(), last, ..Default::default() }).open {
             acts.push(if p.finished() { Act::Edit(Edit::Post(p.clone())) } else { Act::Posting(p.id) });
         }
     }
@@ -234,7 +250,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             segmented(ui, &mut self.as_list, &[(false, "Kalender"), (true, "Daftar")], 190.0);
-            let tags = self.d.accounts.clone();
+            let tags = shown(&self.d.accounts, "Akun");
             if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
         });
         let mine = |p: &&Post| self.acc.is_none() || p.targets.iter().any(|t| get(&self.d.socials, Some(t.social)).is_some_and(|s| Some(s.account) == self.acc));
@@ -247,7 +263,7 @@ impl App {
                 let now = self.now();
                 let (late, soon): (Vec<_>, Vec<_>) = wait.into_iter().partition(|p| p.at.is_some_and(|a| a < now));
                 let done: Vec<_> = done.into_iter().rev().take(30).collect();
-                for (t, c, v) in [("Waktunya posting", DANGER, late), ("Terjadwal", INK, soon), ("Sudah tayang", MUTED, done)] {
+                for (t, c, v) in [("Waktunya posting", danger(), late), ("Terjadwal", ink(), soon), ("Sudah tayang", muted(), done)] {
                     if v.is_empty() { continue; }
                     section(ui, t, c);
                     group().show(ui, |ui| { ui.spacing_mut().item_spacing.y = 0.0; for (i, p) in v.iter().enumerate() { self.post_row(ui, p, i + 1 == v.len(), acts); } });
@@ -260,40 +276,40 @@ impl App {
         let mut to = m;
         ui.horizontal(|ui| {
             ui.label(bold(format!("{} {}", BULAN[m.month0() as usize], m.year())).size(17.0));
-            if icon_btn(ui, ic::CARET_LEFT, "Bulan sebelumnya", ACCENT).clicked() { to = m - Months::new(1); }
-            if icon_btn(ui, ic::CARET_RIGHT, "Bulan berikutnya", ACCENT).clicked() { to = m + Months::new(1); }
-            if (m.year(), m.month()) != (self.today.year(), self.today.month()) && ui.add(quiet("Hari ini", ACCENT)).clicked() { to = self.today; }
+            if icon_btn(ui, ic::CARET_LEFT, "Bulan sebelumnya", accent()).clicked() { to = m - Months::new(1); }
+            if icon_btn(ui, ic::CARET_RIGHT, "Bulan berikutnya", accent()).clicked() { to = m + Months::new(1); }
+            if (m.year(), m.month()) != (self.today.year(), self.today.month()) && ui.add(quiet("Hari ini", accent())).clicked() { to = self.today; }
         });
         let first = monday(m);
         let days = ((m + Months::new(1)) - first).num_days();
         let weeks = (days + 6) / 7;
         let (r, _) = ui.allocate_exact_size(ui.available_size() - vec2(0.0, 18.0), Sense::hover());
         let (w, h) = (r.width() / 7.0, (r.height() - 26.0) / weeks as f32);
-        ui.painter().rect_filled(r, 16.0, Color32::WHITE);
-        for (i, n) in HARI.iter().enumerate() { ui.painter().text(pos2(r.left() + (i as f32 + 0.5) * w, r.top() + 14.0), Align2::CENTER_CENTER, &n[..3], reg(12.0), MUTED); }
+        ui.painter().rect_filled(r, 16.0, surface());
+        for (i, n) in HARI.iter().enumerate() { ui.painter().text(pos2(r.left() + (i as f32 + 0.5) * w, r.top() + 14.0), Align2::CENTER_CENTER, &n[..3], reg(12.0), muted()); }
         for k in 0..weeks * 7 {
             let d = first + Duration::days(k);
             let c = Rect::from_min_size(pos2(r.left() + (k % 7) as f32 * w, r.top() + 26.0 + (k / 7) as f32 * h), vec2(w, h));
             let cell = ui.interact(c, ui.id().with(("hari", k)), Sense::click());
             let p = ui.painter().clone();
-            if cell.hovered() { p.rect_filled(c.shrink(2.0), 9.0, Color32::from_rgb(246, 246, 250)); }
-            p.hline(c.x_range(), c.top(), Stroke::new(1.0_f32, LINE));
+            if cell.hovered() { p.rect_filled(c.shrink(2.0), 9.0, glow()); }
+            p.hline(c.x_range(), c.top(), Stroke::new(1.0_f32, line()));
             let n = pos2(c.left() + 17.0, c.top() + 16.0);
-            if d == self.today { p.circle_filled(n, 11.0, ACCENT); }
-            p.text(n, Align2::CENTER_CENTER, d.day(), reg(12.5), if d == self.today { Color32::WHITE } else if d.month() == m.month() { INK } else { Color32::from_rgb(174, 174, 184) });
+            if d == self.today { p.circle_filled(n, 11.0, accent()); }
+            p.text(n, Align2::CENTER_CENTER, d.day(), reg(12.5), if d == self.today { Color32::WHITE } else if d.month() == m.month() { ink() } else { faint() });
             let list: Vec<_> = v.iter().filter(|p| p.at.is_some_and(|a| a.date() == d)).collect();
             let fit = (((h - 32.0) / 23.0).floor() as usize).max(1);
             let show = if list.len() > fit { fit.saturating_sub(1).max(1) } else { list.len() };
             let mut inside = false;
             for (i, x) in list.iter().take(show).enumerate() {
                 let b = Rect::from_min_size(pos2(c.left() + 5.0, c.top() + 30.0 + i as f32 * 23.0), vec2(w - 10.0, 21.0));
-                let col = x.targets.iter().find_map(|t| get(&self.d.socials, Some(t.social))).and_then(|s| get(&self.d.accounts, Some(s.account))).map_or(MUTED, |a| rgb(a.color));
-                let q = ui.interact(b, ui.id().with(("pos", x.id)), Sense::click()).on_hover_text(x.name());
+                let col = x.targets.iter().find_map(|t| get(&self.d.socials, Some(t.social))).and_then(|s| get(&self.d.accounts, Some(s.account))).map_or(muted(), |a| rgb(a.color));
+                let q = ui.interact(b, ui.id().with(("pos", x.id)), Sense::click()).on_hover_text(hid(&x.name()));
                 p.rect_filled(b, 6.0, tint(col, if q.hovered() { 0.26 } else { 0.15 }));
-                line_text(&p, pos2(b.left() + 7.0, b.center().y), &format!("{} {}", clock(x.at.unwrap()), x.name()), reg(12.0), if x.finished() { MUTED } else { deep(col) }, w - 24.0, x.finished());
+                line_text(&p, pos2(b.left() + 7.0, b.center().y), &format!("{} {}", clock(x.at.unwrap()), hid(&x.name())), reg(12.0), if x.finished() { muted() } else { deep(col) }, w - 24.0, x.finished());
                 if q.clicked() { inside = true; acts.push(if x.finished() { Act::Edit(Edit::Post((**x).clone())) } else { Act::Posting(x.id) }); }
             }
-            if list.len() > show { p.text(pos2(c.left() + 12.0, c.top() + 41.0 + show as f32 * 23.0), Align2::LEFT_CENTER, format!("+{} lagi", list.len() - show), reg(11.5), MUTED); }
+            if list.len() > show { p.text(pos2(c.left() + 12.0, c.top() + 41.0 + show as f32 * 23.0), Align2::LEFT_CENTER, format!("+{} lagi", list.len() - show), reg(11.5), muted()); }
             if cell.clicked() && !inside { if list.len() > show { self.as_list = true; } else { acts.push(Act::New(Edit::Post(self.new_post(d)))); } }
         }
         self.month = Some(to);
@@ -307,25 +323,25 @@ impl App {
         let missing: Vec<_> = p.files.iter().filter(|f| !std::path::Path::new(f).exists()).collect();
         let r = crate::ui::modal("posting", 520.0).show(ctx, |ui| {
             ui.set_width(520.0);
-            ui.add(egui::Label::new(bold(p.name()).size(19.0)).truncate());
+            ui.add(egui::Label::new(bold(hid(&p.name())).size(19.0)).truncate());
             if let Some(a) = p.at { ui.label(dim(format!("{}, jam {}", long(a.date()), clock(a)))); }
-            for f in &p.files { ui.horizontal(|ui| { ui.spacing_mut().interact_size.y = 20.0; ui.label(RichText::new(ic::FILE).color(MUTED)); ui.add(egui::Label::new(RichText::new(file_name(f)).size(13.5)).truncate()); }); }
-            if !missing.is_empty() { ui.label(RichText::new("Ada berkas yang sudah dipindah atau dihapus. Pilih lagi lewat Ubah.").size(13.0).color(DANGER)); }
+            for f in &p.files { ui.horizontal(|ui| { ui.spacing_mut().interact_size.y = 20.0; ui.label(RichText::new(ic::FILE).color(muted())); ui.add(egui::Label::new(RichText::new(hid(&file_name(f))).size(13.5)).truncate()); }); }
+            if !missing.is_empty() { ui.label(RichText::new("Ada berkas yang sudah dipindah atau dihapus. Pilih lagi lewat Ubah.").size(13.0).color(danger())); }
             ui.add_space(4.0);
             for (k, t) in p.targets.iter().enumerate() {
                 let Some(s) = get(&self.d.socials, Some(t.social)) else { continue };
-                egui::Frame::new().fill(BG).corner_radius(14).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| ui.horizontal(|ui| {
+                egui::Frame::new().fill(bg()).corner_radius(14).inner_margin(Margin::symmetric(14, 10)).show(ui, |ui| ui.horizontal(|ui| {
                     ui.set_width(492.0);
                     let (r, q) = ui.allocate_exact_size(vec2(26.0, 34.0), Sense::click());
-                    paint_tick(ui.painter(), r.center(), t.done.is_some(), GREEN);
+                    paint_tick(ui.painter(), r.center(), t.done.is_some(), green());
                     if q.on_hover_text("Tandai sudah tayang").clicked() { mark = Some(k); }
                     ui.label(RichText::new(site_icon(s.site)).font(full(20.0)).color(site_color(s.site)));
                     ui.label(self.social_name(s));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if t.done.is_some() { ui.label(dim("Sudah tayang").color(GREEN)); }
+                        if t.done.is_some() { ui.label(dim("Sudah tayang").color(green())); }
                         else {
                             if ui.add(primary("Posting")).on_hover_text("Salin caption, tunjukkan berkasnya, dan buka akunnya").clicked() { go = Some(k); }
-                            if icon_btn(ui, ic::COPY, "Salin caption saja", MUTED).clicked() { ctx.copy_text(p.caption_for(k)); }
+                            if icon_btn(ui, ic::COPY, "Salin caption saja", muted()).clicked() { ctx.copy_text(p.caption_for(k)); }
                         }
                     });
                 }));
@@ -354,9 +370,9 @@ impl App {
         for f in drop { if !p.files.contains(&f) { p.files.push(f); } }
         let mut out = None;
         for (i, f) in p.files.iter().enumerate() { ui.horizontal(|ui| {
-            ui.label(RichText::new(ic::FILE).size(16.0).color(ACCENT));
-            ui.allocate_ui(vec2(w - 70.0, 32.0), |ui| ui.add(egui::Label::new(file_name(f)).truncate()));
-            if icon_btn(ui, ic::X, "Lepas berkas", MUTED).clicked() { out = Some(i); }
+            ui.label(RichText::new(ic::FILE).size(16.0).color(accent()));
+            ui.allocate_ui(vec2(w - 70.0, 32.0), |ui| ui.add(egui::Label::new(hid(&file_name(f))).truncate()));
+            if icon_btn(ui, ic::X, "Lepas berkas", muted()).clicked() { out = Some(i); }
         }); }
         if let Some(i) = out { p.files.remove(i); }
         ui.horizontal(|ui| {
@@ -382,14 +398,14 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(130.0, 34.0), Sense::hover());
                     ui.painter().circle_filled(pos2(r.left() + 6.0, r.center().y), 5.0, rgb(a.color));
-                    line_text(ui.painter(), pos2(r.left() + 19.0, r.center().y), &a.name, reg(14.0), INK, 108.0, false);
+                    line_text(ui.painter(), pos2(r.left() + 19.0, r.center().y), &label(&self.d.accounts, a.id, "Akun", &a.name), reg(14.0), ink(), 108.0, false);
                     for s in mine {
                         let at = p.targets.iter().position(|t| t.social == s.id);
-                        let c = if at.is_some() { Color32::WHITE } else { INK };
+                        let c = if at.is_some() { Color32::WHITE } else { ink() };
                         let mut j = egui::text::LayoutJob::default();
                         j.append(site_icon(s.site), 0.0, egui::TextFormat { font_id: full(16.0), color: if at.is_some() { c } else { site_color(s.site) }, valign: Align::Center, ..Default::default() });
                         j.append(site_name(s.site), 7.0, egui::TextFormat { font_id: reg(13.5), color: c, valign: Align::Center, ..Default::default() });
-                        if ui.add(Button::new(j).fill(if at.is_some() { ACCENT } else { FILL }).corner_radius(17)).clicked() { match at { Some(k) => { p.targets.remove(k); } None => p.targets.push(Target { social: s.id, ..Default::default() }) } }
+                        if ui.add(Button::new(j).fill(if at.is_some() { accent() } else { fill() }).corner_radius(17)).clicked() { match at { Some(k) => { p.targets.remove(k); } None => p.targets.push(Target { social: s.id, ..Default::default() }) } }
                     }
                 });
             }

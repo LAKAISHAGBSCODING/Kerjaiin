@@ -1,3 +1,6 @@
 /target
 /pribadi
 *.exe
+*.zip
+hp.json
+.wrangler

@@ -16,7 +16,9 @@ mod imp {
     use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
     /// Sebanyak ini akun yang dibiarkan hidup supaya pindahnya instan; sisanya ditutup agar RAM tidak habis.
+    /// Sesi Claude lebih banyak, karena statusnya hanya terbaca selama halamannya hidup.
     const ALIVE: usize = 3;
+    const ALIVE_CLAUDE: usize = 8;
     type Create = unsafe extern "system" fn(PCWSTR, PCWSTR, *mut std::ffi::c_void, *mut std::ffi::c_void) -> HRESULT;
 
     struct View { id: u64, profile: String, url: String, ctl: Option<ICoreWebView2Controller>, fail: Option<String>, rect: [i32; 4], seen: bool }
@@ -84,42 +86,54 @@ mod imp {
         } };
         if let Err(e) = run() { view(id, |v| v.fail = Some(format!("Halaman tidak bisa dibuat: {}", e.message()))); win::repaint(); }
     }
+    /// Situsnya diminta memakai tema yang sama dengan aplikasi.
+    unsafe fn paint(c: &ICoreWebView2Controller, dark: bool) {
+        if let Ok(c) = c.cast::<ICoreWebView2Controller2>() { let v = if dark { 38 } else { 255 }; let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 255, R: v, G: v, B: v }); }
+        if let Some(q) = c.CoreWebView2().ok().and_then(|p| p.cast::<ICoreWebView2_13>().ok()).and_then(|p| p.Profile().ok()) { let _ = q.SetPreferredColorScheme(if dark { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK } else { COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT }); }
+    }
+    pub fn scheme(dark: bool) { for c in with(|s| s.views.iter().filter_map(|v| v.ctl.clone()).collect::<Vec<_>>()) { unsafe { paint(&c, dark) } } }
     fn ready(id: u64, c: ICoreWebView2Controller) {
         // Akunnya sudah ditutup selagi menunggu.
-        let Some((url, r, seen)) = view(id, |v| { v.ctl = Some(c.clone()); (v.url.clone(), v.rect, v.seen) }) else { unsafe { let _ = c.Close(); } return };
+        let Some((url, r, seen, profile)) = view(id, |v| { v.ctl = Some(c.clone()); (v.url.clone(), v.rect, v.seen, v.profile.clone()) }) else { unsafe { let _ = c.Close(); } return };
         unsafe {
             let _ = c.SetBounds(RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] });
             let _ = c.SetIsVisible(seen);
             if let Ok(p) = c.CoreWebView2() {
                 if let Ok(s) = p.Settings() { let _ = s.SetAreDevToolsEnabled(false); let _ = s.SetIsStatusBarEnabled(false); }
-                // Terang, supaya senada dengan aplikasinya.
-                if let Some(q) = p.cast::<ICoreWebView2_13>().ok().and_then(|p| p.Profile().ok()) { let _ = q.SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT); }
-                let _ = p.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(include_str!("foto.js")), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))));
+                paint(&c, crate::kit::is_dark());
+                let js = match profile.as_str() { "claude" => include_str!("claude.js"), "sheet" => include_str!("sheet.js"), _ => concat!(include_str!("foto.js"), "\n", include_str!("tayangan.js")) };
+                let _ = p.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))));
                 let mut t = Default::default();
+                let own = c.clone();
                 let _ = p.add_WebMessageReceived(&WebMessageReceivedEventHandler::create(Box::new(move |_, a| {
                     let Some(a) = a else { return Ok(()) };
                     let (mut from, mut msg) = (windows::core::PWSTR::null(), windows::core::PWSTR::null());
                     a.Source(&mut from)?;
                     let from = take_pwstr(from);
-                    // Hanya dari halaman IG dan TikTok sendiri.
+                    // Hanya dari situs yang memang dibuka Kerjain.
                     let host = from.strip_prefix("https://").and_then(|u| u.split('/').next()).unwrap_or("");
-                    if !["instagram.com", "tiktok.com"].iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|x| x.ends_with('.'))) { return Ok(()); }
+                    if !["instagram.com", "tiktok.com", "claude.ai"].iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|x| x.ends_with('.'))) { return Ok(()); }
                     a.TryGetWebMessageAsString(&mut msg)?;
                     let msg = take_pwstr(msg);
-                    with(|s| s.mail.push((id, msg)));
+                    // Nomornya bisa berganti saat sesi disematkan, jadi dicari lewat halamannya.
+                    with(|s| if let Some(id) = s.views.iter().find(|v| v.ctl.as_ref() == Some(&own)).map(|v| v.id) { s.mail.push((id, msg)); });
                     win::repaint();
                     Ok(())
                 })), &mut t);
+                let own = c.clone();
                 let _ = p.add_ProcessFailed(&ProcessFailedEventHandler::create(Box::new(move |_, a| {
                     let mut k = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
                     if let Some(a) = a { let _ = a.ProcessFailedKind(&mut k); }
                     if k == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                         // Semua halaman ikut mati; dibuat lagi saat dimuat ulang.
                         with(|s| { s.env = None; for v in &mut s.views { v.ctl = None; v.fail = Some("Browsernya berhenti mendadak.".into()); } });
-                    } else if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED { view(id, |v| v.fail = Some("Halamannya berhenti mendadak.".into())); }
+                    } else if k == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED { with(|s| for v in &mut s.views { if v.ctl.as_ref() == Some(&own) { v.fail = Some("Halamannya berhenti mendadak.".into()); } }); }
                     win::repaint();
                     Ok(())
                 })), &mut t);
+                // Alamat atau judul berganti: tombol di atas halaman perlu digambar ulang.
+                let _ = p.add_SourceChanged(&SourceChangedEventHandler::create(Box::new(|_, _| { win::repaint(); Ok(()) })), &mut t);
+                let _ = p.add_DocumentTitleChanged(&DocumentTitleChangedEventHandler::create(Box::new(|_, _| { win::repaint(); Ok(()) })), &mut t);
                 let _ = p.Navigate(&HSTRING::from(url));
             }
         }
@@ -132,8 +146,11 @@ mod imp {
             let v = s.views.iter().position(|v| v.id == id).map(|k| s.views.remove(k));
             let known = v.is_some();
             s.views.push(v.unwrap_or(View { id, profile: profile.into(), url: url.into(), ctl: None, fail: None, rect: [0; 4], seen: false }));
-            let n = s.views.len();
-            let drop = if n > ALIVE { Some(s.views.remove(0)) } else { None };
+            // Sosmed, Claude, dan Sheet dihitung sendiri-sendiri.
+            let kind = |p: &str| match p { "claude" => 1, "sheet" => 2, _ => 0 };
+            let max = if profile == "claude" { ALIVE_CLAUDE } else { ALIVE };
+            let same = |v: &View| kind(&v.profile) == kind(profile);
+            let drop = if s.views.iter().filter(|v| same(v)).count() > max { s.views.iter().position(same).map(|k| s.views.remove(k)) } else { None };
             (known, drop)
         });
         if let Some(c) = old.1.and_then(|v| v.ctl) { unsafe { let _ = c.Close(); } }
@@ -151,16 +168,30 @@ mod imp {
             let (moved, flip) = (on.is_some_and(|x| x.1 != v.rect), on.is_some() != v.seen);
             if let Some(x) = on { v.rect = x.1; }
             v.seen = on.is_some();
-            (moved || flip).then(|| Some((v.ctl.clone()?, v.rect, moved, flip, v.seen))).flatten()
+            (moved || flip).then(|| Some((v.ctl.clone()?, v.rect, moved, flip, v.seen, v.profile.clone()))).flatten()
         }).collect::<Vec<_>>());
-        for (c, r, moved, flip, on) in todo { unsafe {
+        for (c, r, moved, flip, on, kind) in todo { unsafe {
             if moved { let _ = c.SetBounds(RECT { left: r[0], top: r[1], right: r[2], bottom: r[3] }); }
             if flip {
                 let _ = c.SetIsVisible(on);
+                // Sosmed dan Sheet dibekukan selama tersembunyi (videonya tidak ikut jalan); terbangun sendiri saat tampil. Sesi Claude tetap jalan supaya kabarnya masuk.
+                if !on && kind != "claude" { if let Some(p) = c.CoreWebView2().ok().and_then(|p| p.cast::<ICoreWebView2_3>().ok()) { let _ = p.TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())))); } }
+                // Halaman yang tersembunyi diminta hemat memori, tapi tetap berjalan.
+                if let Some(p) = c.CoreWebView2().ok().and_then(|p| p.cast::<ICoreWebView2_19>().ok()) { let _ = p.SetMemoryUsageTargetLevel(if on { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW }); }
                 if on { let _ = c.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); } else { let _ = SetFocus(HWND(win::owner() as *mut _)); }
             }
         } }
     }
+    pub fn has(id: u64) -> bool { view(id, |_| ()).is_some() }
+    /// Alamat dan judul halaman sekarang.
+    pub fn here(id: u64) -> Option<(String, String)> {
+        let p = page(id)?;
+        let (mut u, mut t) = (windows::core::PWSTR::null(), windows::core::PWSTR::null());
+        unsafe { p.Source(&mut u).ok()?; let _ = p.DocumentTitle(&mut t); }
+        Some((take_pwstr(u), if t.is_null() { String::new() } else { take_pwstr(t) }))
+    }
+    pub fn exec(id: u64, js: &str) { if let Some(p) = page(id) { unsafe { let _ = p.ExecuteScript(&HSTRING::from(js), &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(())))); } } }
+    pub fn rename(from: u64, to: u64) { view(from, |v| v.id = to); }
     /// Pesan dari halaman yang belum dibaca.
     pub fn mail() -> Vec<(u64, String)> { with(|s| std::mem::take(&mut s.mail)) }
     pub fn back(id: u64) { if let Some(p) = page(id) { unsafe { let _ = p.GoBack(); } } }
@@ -184,7 +215,17 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     use super::Status;
-    pub fn open(id: u64, profile: &str, url: &str, go: bool) { eprintln!("web buka {id} {profile} {url} {go}"); }
+    thread_local! { static V: std::cell::RefCell<Vec<(u64, String)>> = const { std::cell::RefCell::new(vec![]) }; }
+    pub fn open(id: u64, profile: &str, url: &str, go: bool) {
+        eprintln!("web buka {id} {profile} {url} {go}");
+        V.with_borrow_mut(|v| match v.iter_mut().find(|x| x.0 == id) { Some(x) => if go { x.1 = url.into(); }, None => v.push((id, url.into())) });
+    }
+    pub fn has(id: u64) -> bool { V.with_borrow(|v| v.iter().any(|x| x.0 == id)) }
+    /// KERJAIN_DI = alamat pura-pura untuk halaman yang masih di /new
+    pub fn here(id: u64) -> Option<(String, String)> { V.with_borrow(|v| v.iter().find(|x| x.0 == id).map(|x| (if x.1.ends_with("/new") || x.1.ends_with("/u/0/") { std::env::var("KERJAIN_DI").unwrap_or(x.1.clone()) } else { x.1.clone() }, "Rencana lomba Januari - Claude".into()))) }
+    pub fn scheme(dark: bool) { eprintln!("web gelap {dark}"); }
+    pub fn exec(id: u64, js: &str) { eprintln!("web skrip {id} {js}"); }
+    pub fn rename(from: u64, to: u64) { eprintln!("web ganti {from} {to}"); V.with_borrow_mut(|v| for x in v { if x.0 == from { x.0 = to; if let Ok(u) = std::env::var("KERJAIN_DI") { x.1 = u; } } }); }
     pub fn status(_: u64) -> Status { match std::env::var("KERJAIN_WEB").as_deref() { Ok("gagal") => Status::Failed("Microsoft Edge WebView2 Runtime belum terpasang di laptop ini.".into()), Ok("memuat") => Status::Loading, _ => Status::Ready } }
     pub fn place(s: Option<(u64, [i32; 4])>) { thread_local! { static L: std::cell::Cell<Option<(u64, [i32; 4])>> = const { std::cell::Cell::new(None) }; } L.with(|l| if l.get() != s { l.set(s); eprintln!("web kotak {s:?}"); }); }
     pub fn mail() -> Vec<(u64, String)> { let p = crate::data::dir().join("tes-pesan.json"); let Ok(s) = std::fs::read_to_string(&p) else { return vec![] }; let _ = std::fs::remove_file(p); serde_json::from_str(&s).unwrap_or_default() }

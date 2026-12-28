@@ -21,10 +21,13 @@ pub struct Task {
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Project { pub id: Id, pub name: String, pub note: String, pub date: Option<NaiveDate>, pub color: Rgb, pub closed: bool }
+pub struct Project { pub id: Id, pub name: String, pub note: String, pub date: Option<NaiveDate>, pub color: Rgb, pub closed: bool,
+    /// Target jumlah, misalnya 100 video; 0 = tanpa target. `start` = yang sudah jadi, `account` = ditambah sendiri dari konten yang tayang di akun ini.
+    pub target: u32, pub start: u32, pub account: Option<Id>, pub since: Option<NaiveDate> }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub enum Kind { #[default] Daily, Weekly, Goal }
+/// Jenis rutinitas dari versi lama. Sekarang semuanya kegiatan untuk Fokus (`Free`).
+pub enum Kind { #[default] Daily, Weekly, Goal, /** Tanpa jadwal, cuma dicatat jamnya */ Free }
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,6 +38,10 @@ pub struct Routine {
     /// Target: yang sudah selesai sebelum dicatat di sini.
     pub start: u32,
     pub log: BTreeMap<NaiveDate, u32>,
+    /// Menit timer yang membuat harinya beres; 0 = tanpa timer.
+    pub mins: u32,
+    /// Target: dihitung sendiri dari konten yang tayang di akun ini, mulai tanggal `since`.
+    pub account: Option<Id>, pub since: Option<NaiveDate>,
 }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -42,7 +49,15 @@ pub struct Wait { pub id: Id, pub who: String, pub what: String, pub due: Option
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Content { pub id: Id, pub title: String, pub hook: String, pub script: String, pub account: Option<Id>, pub stage: usize, pub due: Option<NaiveDate>, pub posted: Option<NaiveDate> }
+pub struct Content { pub id: Id, pub title: String, pub hook: String, pub script: String, pub account: Option<Id>, pub stage: usize, pub due: Option<NaiveDate>, pub posted: Option<NaiveDate>, /** View di Instagram dan TikTok; None = belum diisi */ #[serde(skip_serializing_if = "Option::is_none")] pub ig: Option<u64>, #[serde(skip_serializing_if = "Option::is_none")] pub tt: Option<u64>, /** Nomor videonya di tiap situs, untuk memperbarui view */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_id: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_id: String, /** Caption di tiap situs, untuk mencari pasangannya */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_cap: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_cap: String, /** (suka, komentar) di tiap situs */ pub ig_react: Option<(u64, u64)>, pub tt_react: Option<(u64, u64)> }
+impl Content {
+    pub fn views(&self) -> u64 { self.ig.unwrap_or(0) + self.tt.unwrap_or(0) }
+    pub fn seen(&self) -> bool { self.ig.is_some() || self.tt.is_some() }
+    /// (suka, komentar, view) dari situs yang suka dan komentarnya diketahui.
+    pub fn react(&self) -> Option<(u64, u64, u64)> {
+        [(self.ig_react, self.ig), (self.tt_react, self.tt)].into_iter().filter_map(|(r, v)| r.map(|(l, c)| (l, c, v.unwrap_or(0)))).reduce(|a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
+    }
+}
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -55,6 +70,20 @@ pub struct Note { pub id: Id, pub text: String, pub at: Option<NaiveDate> }
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Tag { pub id: Id, pub name: String, pub color: Rgb, /** Foto pilihan sendiri; kosong = ikut foto akun yang login */ #[serde(skip_serializing_if = "String::is_empty")] pub photo: String }
+
+/// Sesi Claude yang disematkan
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pin { pub id: Id, pub title: String, pub url: String }
+
+/// Satu sesi fokus yang sudah selesai
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stint { pub id: Id, pub tag: Id, pub at: Option<NaiveDateTime>, pub secs: i64, pub note: String }
+/// Timer yang sedang ada. `since` kosong = dijeda; `acc` = detik yang sudah terkumpul; `goal` 0 = bebas; `gap` = jeda karena laptop mati.
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Run { pub tag: Id, pub begun: Option<NaiveDateTime>, pub since: Option<NaiveDateTime>, pub acc: i64, pub goal: i64, pub gap: i64, /** Dimulai dari HP, jadi laptop yang tidur tidak menghentikannya */ pub hp: bool }
 
 /// Catatan di dalam proyek
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,14 +119,20 @@ impl Post {
 pub struct Data {
     pub next: Id,
     pub cats: Vec<Tag>, pub accounts: Vec<Tag>, pub tasks: Vec<Task>, pub projects: Vec<Project>, pub routines: Vec<Routine>,
-    pub waits: Vec<Wait>, pub contents: Vec<Content>, pub ideas: Vec<Idea>, pub inbox: Vec<Note>, pub socials: Vec<Social>, pub posts: Vec<Post>, pub memos: Vec<Memo>,
+    pub waits: Vec<Wait>, pub contents: Vec<Content>, pub ideas: Vec<Idea>, pub inbox: Vec<Note>, pub socials: Vec<Social>, pub posts: Vec<Post>, pub memos: Vec<Memo>, pub pins: Vec<Pin>, /** File Google Sheets yang disematkan */ pub sheets: Vec<Pin>, /** Sheet dibuka di jendela terpisah, dipakai kalau Google menolak login di dalam Kerjain */ pub sheet_window: bool, /** Sheet tetap berwarna asli walau temanya gelap */ pub sheet_light: bool,
+    /// Kegiatan fokus dari versi lama (sekarang jadi rutinitas), sesi yang tercatat, timer yang sedang ada, dan lama terakhir yang dipilih
+    pub focuses: Vec<Tag>, pub stints: Vec<Stint>, pub run: Option<Run>, pub focus_min: u32, pub joined: bool, pub flat: bool,
+    /// Kapan view terakhir diambil, dan video yang sengaja dihapus dari laporan
+    pub views_at: Option<NaiveDateTime>, pub gone: Vec<String>,
     /// Jam pengingat, 0-23
     pub remind: Vec<u32>,
+    /// 0 = terang, 1 = gelap, 2 = ikut Windows
+    pub theme: u8,
 }
 
 pub trait HasId { fn id(&self) -> Id; }
 macro_rules! has_id { ($($t:ty),*) => { $(impl HasId for $t { fn id(&self) -> Id { self.id } })* } }
-has_id!(Task, Project, Routine, Wait, Content, Idea, Note, Tag, Social, Post, Memo);
+has_id!(Task, Project, Routine, Wait, Content, Idea, Note, Tag, Social, Post, Memo, Pin, Stint);
 /// Ganti yang ber-id sama, atau tambahkan.
 pub fn put<T: HasId>(v: &mut Vec<T>, x: T) {
     match v.iter_mut().find(|y| y.id() == x.id()) { Some(y) => *y = x, None => v.push(x) }
@@ -142,37 +177,57 @@ impl Task {
     }
 }
 
-impl Routine {
-    pub fn on(&self, d: NaiveDate) -> u32 { self.log.get(&d).copied().unwrap_or(0) }
-    pub fn week(&self, d: NaiveDate) -> u32 { let m = monday(d); self.log.range(m..=m + Duration::days(6)).map(|x| x.1).sum() }
-    pub fn total(&self) -> u32 { self.start + self.log.values().sum::<u32>() }
-    pub fn met(&self, d: NaiveDate) -> bool {
-        match self.kind { Kind::Daily => self.on(d) > 0, Kind::Weekly => self.week(d) >= self.goal.max(1), Kind::Goal => self.total() >= self.goal }
-    }
-    /// Hari (atau minggu) beruntun. Yang sedang berjalan belum memutus rangkaian.
-    pub fn streak(&self, today: NaiveDate) -> u32 {
-        let step = Duration::days(if self.kind == Kind::Weekly { 7 } else { 1 });
-        let mut d = if self.met(today) { today } else { today - step };
-        let mut n = 0;
-        while self.met(d) && n < 5000 { n += 1; d -= step; }
-        n
-    }
-    pub fn add(&mut self, d: NaiveDate, by: i32) {
-        let n = (self.on(d) as i32 + by).max(0) as u32;
-        if n == 0 { self.log.remove(&d); } else { self.log.insert(d, n); }
-    }
-}
-
 impl Data {
     pub fn id(&mut self) -> Id { self.next += 1; self.next }
     /// Isi pertama kali. Kalau saat dibangun ada `pribadi/awal.json`, itu yang dipakai.
     pub fn first() -> Self { serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/awal.json"))).unwrap_or_else(|_| Self::sample()) }
+    /// Dulu Fokus punya daftar kegiatan sendiri. Digabung sekali: yang namanya sama menyatu, sisanya jadi kegiatan tanpa jadwal.
+    pub fn join(&mut self) {
+        if std::mem::replace(&mut self.joined, true) { return; }
+        for t in std::mem::take(&mut self.focuses) {
+            let same = |r: &&Routine| r.kind != Kind::Goal && r.name.trim().to_lowercase() == t.name.trim().to_lowercase();
+            if let Some(id) = self.routines.iter().find(same).map(|r| r.id) {
+                for s in &mut self.stints { if s.tag == t.id { s.tag = id; } }
+                if let Some(r) = self.run.as_mut().filter(|r| r.tag == t.id) { r.tag = id; }
+            } else { self.routines.push(Routine { id: t.id, name: t.name, color: t.color, kind: Kind::Free, goal: 1, ..Default::default() }); }
+        }
+    }
+    /// Detik timer satu rutinitas di rentang [a, b).
+    pub fn spent(&self, id: Id, a: NaiveDate, b: NaiveDate) -> i64 { self.stints.iter().filter(|s| s.tag == id && s.at.is_some_and(|t| t.date() >= a && t.date() < b)).map(|s| s.secs).sum() }
+    /// Rutinitas dihapus: yang memakai timer jadi kegiatan Fokus, yang cuma dicentang jadi tugas berulang, yang bertarget jadi proyek.
+    pub fn flatten(&mut self, today: NaiveDate) {
+        if std::mem::replace(&mut self.flat, true) { return; }
+        for r in std::mem::take(&mut self.routines) {
+            let used = r.mins > 0 || self.stints.iter().any(|s| s.tag == r.id) || self.run.as_ref().is_some_and(|x| x.tag == r.id);
+            let sum = r.log.values().sum::<u32>();
+            match r.kind {
+                Kind::Goal => {
+                    let same = |p: &&mut Project| p.name.trim().to_lowercase() == r.name.trim().to_lowercase();
+                    let id = r.id;
+                    if self.projects.iter_mut().find(same).is_none() { self.projects.push(Project { id, name: r.name.clone(), note: r.note.clone(), color: r.color, ..Default::default() }); }
+                    if let Some(p) = self.projects.iter_mut().find(same) { (p.target, p.start, p.account, p.since) = (r.goal, r.start + sum, r.account, r.since); }
+                    // Jam yang pernah tercatat untuknya tetap punya nama di rekap.
+                    if used { self.routines.push(Routine { id: self.next + 1, kind: Kind::Free, ..r.clone() }); self.next += 1; let new = self.next; for s in &mut self.stints { if s.tag == id { s.tag = new; } } if let Some(x) = self.run.as_mut().filter(|x| x.tag == id) { x.tag = new; } }
+                }
+                Kind::Daily | Kind::Weekly if !used => {
+                    let week = r.kind == Kind::Weekly;
+                    let m = monday(today);
+                    let done = if week { r.log.range(m..=m + Duration::days(6)).map(|x| x.1).sum::<u32>() >= r.goal.max(1) } else { r.log.contains_key(&today) };
+                    let due = match (week, done) { (true, false) => m + Duration::days(6), (true, true) => m + Duration::days(13), (false, false) => today, (false, true) => today + Duration::days(1) };
+                    self.tasks.push(Task { id: r.id, title: r.name, note: r.note, due: Some(due), day: due.day(), repeat: if week { Repeat::Weekly } else { Repeat::Daily }, ..Default::default() });
+                }
+                _ => self.routines.push(Routine { kind: Kind::Free, goal: 1, mins: 0, log: Default::default(), ..r }),
+            }
+        }
+    }
+    /// Yang sudah tercapai di proyek bertarget, termasuk konten yang dihitung otomatis.
+    pub fn reached(&self, p: &Project) -> u32 { p.start + p.account.map_or(0, |a| self.contents.iter().filter(|c| c.stage == LIVE && c.account == Some(a) && p.since.is_none_or(|d| c.posted.is_some_and(|x| x >= d))).count() as u32) }
     fn sample() -> Self {
         let mut d = Data { remind: vec![6, 12, 20], ..Default::default() };
         for (n, c) in [("Kuliah", 3), ("Kerja", 0), ("Pribadi", 2)] { let id = d.id(); d.cats.push(Tag { id, name: n.into(), color: COLORS[c], ..Default::default() }); }
         for (n, c) in [("Instagram", 4), ("TikTok", 6)] { let id = d.id(); d.accounts.push(Tag { id, name: n.into(), color: COLORS[c], ..Default::default() }); }
         let id = d.id();
-        d.routines.push(Routine { id, name: "Olahraga".into(), goal: 1, color: COLORS[2], ..Default::default() });
+        d.routines.push(Routine { id, name: "Belajar".into(), kind: Kind::Free, goal: 1, color: COLORS[2], ..Default::default() });
         d
     }
     /// Tandai selesai. Tugas berulang dicatat selesai lalu dijadwalkan lagi.
@@ -200,7 +255,7 @@ impl Data {
     /// Kalimat pengingat; None kalau tidak ada yang perlu dikerjakan.
     pub fn summary(&self, today: NaiveDate) -> Option<String> {
         let mut p = vec![];
-        for (n, t) in [(self.due_tasks(today).len(), "tugas"), (self.due_posts(today).len(), "posting"), (self.due_contents(today).len(), "konten"), (self.due_waits(today).len(), "perlu ditagih"), (self.routines.iter().filter(|r| r.kind == Kind::Daily && !r.met(today)).count(), "rutinitas")] {
+        for (n, t) in [(self.due_tasks(today).len(), "tugas"), (self.due_posts(today).len(), "posting"), (self.due_contents(today).len(), "konten"), (self.due_waits(today).len(), "perlu ditagih")] {
             if n > 0 { p.push(format!("{n} {t}")); }
         }
         (!p.is_empty()).then(|| p.join(", "))
@@ -324,7 +379,31 @@ pub fn save(d: &Data) -> Result<(), String> {
     };
     run().map_err(|e| format!("Gagal menyimpan: {e}"))
 }
+/// Penyimpanan jalan di belakang supaya tampilan tidak menunggu disk. Yang disimpan selalu isi terbaru.
+#[derive(Default)]
+struct Queue { next: Option<Data>, busy: bool, err: Option<String> }
+static QUEUE: (std::sync::Mutex<Queue>, std::sync::Condvar) = (std::sync::Mutex::new(Queue { next: None, busy: false, err: None }), std::sync::Condvar::new());
+pub fn save_later(d: Data) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| { std::thread::spawn(|| loop {
+        let Ok(q) = QUEUE.0.lock() else { return };
+        let Ok(mut q) = QUEUE.1.wait_while(q, |q| q.next.is_none()) else { return };
+        let Some(d) = q.next.take() else { continue };
+        q.busy = true;
+        drop(q);
+        let r = save(&d);
+        let Ok(mut q) = QUEUE.0.lock() else { return };
+        q.busy = false;
+        if let Err(e) = r { q.err = Some(e); }
+        QUEUE.1.notify_all();
+    }); });
+    if let Ok(mut q) = QUEUE.0.lock() { q.next = Some(d); QUEUE.1.notify_all(); }
+}
+/// Tunggu sampai semuanya tertulis.
+pub fn flush() { if let Ok(q) = QUEUE.0.lock() { let _ = QUEUE.1.wait_timeout_while(q, std::time::Duration::from_secs(10), |q| q.busy || q.next.is_some()); } }
+pub fn save_err() -> Option<String> { QUEUE.0.lock().ok()?.err.take() }
 pub fn backup_now() -> Result<(), String> {
+    flush();
     std::fs::copy(file(), backup_dir().join(format!("{}.json", chrono::Local::now().format("%Y-%m-%d %H.%M.%S")))).map(|_| ()).map_err(|e| format!("Gagal mencadangkan: {e}"))
 }
 
@@ -349,7 +428,7 @@ mod tests {
         assert_eq!(p("evaluasi minggu ini"), ("evaluasi minggu ini".into(), None, false, Repeat::No));
         assert_eq!(p("evaluasi minggu depan").1, Some(d(2026, 12, 28)));
         assert_eq!(p("main minggu").1, Some(d(2026, 12, 27)));
-        assert_eq!(p("beli 2 rubik 3x3"), ("beli 2 rubik 3x3".into(), None, false, Repeat::No));
+        assert_eq!(p("beli 2 papan 3x3"), ("beli 2 papan 3x3".into(), None, false, Repeat::No));
         assert_eq!(p("besok").0, "besok");
         assert_eq!(p("cek 31/2").1, None);
         let t = parse("cek web #ker", &data, now());
@@ -380,16 +459,24 @@ mod tests {
         assert!(x.due_tasks(now()).is_empty());
     }
     #[test]
-    fn rutinitas() {
-        let mut r = Routine { kind: Kind::Daily, ..Default::default() };
-        for t in [22, 23, 24] { r.add(d(2026, 12, t), 1); }
-        assert_eq!(r.streak(now()), 3);
-        r.add(now(), 1); assert_eq!(r.streak(now()), 4);
-        r.add(now(), -1); assert_eq!(r.on(now()), 0);
-        let mut g = Routine { kind: Kind::Goal, goal: 100, start: 40, ..Default::default() };
-        g.add(now(), 1); g.add(now(), 1); assert_eq!(g.total(), 42);
-        let mut w = Routine { kind: Kind::Weekly, goal: 2, ..Default::default() };
-        w.add(d(2026, 12, 21), 1); assert!(!w.met(now())); w.add(d(2026, 12, 27), 1); assert!(w.met(now())); assert!(!w.met(d(2026, 12, 28)));
+    fn versi_lama_dipindah() {
+        let day = d(2026, 12, 28); // Senin
+        let at = day.and_hms_opt(9, 0, 0);
+        let mut x = Data { next: 50, ..Default::default() };
+        x.routines = vec![
+            Routine { id: 1, name: "Membaca".into(), mins: 40, ..Default::default() },
+            Routine { id: 2, name: "Laporan mingguan".into(), kind: Kind::Weekly, goal: 1, ..Default::default() },
+            Routine { id: 3, name: "Seratus video".into(), kind: Kind::Goal, goal: 100, start: 3, account: Some(5), since: Some(d(2026, 12, 10)), log: [(day, 2)].into(), ..Default::default() },
+        ];
+        x.focuses = vec![Tag { id: 7, name: "membaca ".into(), ..Default::default() }, Tag { id: 8, name: "Ngoding".into(), color: BLUE, ..Default::default() }];
+        x.stints = vec![Stint { id: 20, tag: 7, at, secs: 1500, ..Default::default() }, Stint { id: 21, tag: 8, at, secs: 600, ..Default::default() }];
+        x.run = Some(Run { tag: 7, ..Default::default() });
+        x.join(); x.flatten(day); x.join(); x.flatten(day);
+        assert_eq!(x.routines.iter().map(|r| (r.id, r.kind)).collect::<Vec<_>>(), [(1, Kind::Free), (8, Kind::Free)]);
+        assert_eq!((x.run.as_ref().unwrap().tag, x.spent(1, day, day + Duration::days(1)), x.spent(8, day, day + Duration::days(1))), (1, 1500, 600));
+        assert_eq!((x.tasks.len(), x.tasks[0].repeat, x.tasks[0].due), (1, Repeat::Weekly, Some(d(2027, 1, 3))));
+        for (a, p, st) in [(5, 20, LIVE), (5, 9, LIVE), (6, 20, LIVE), (5, 20, 1)] { x.contents.push(Content { account: Some(a), posted: Some(d(2026, 12, p)), stage: st, ..Default::default() }); }
+        assert_eq!((x.projects.len(), x.projects[0].target, x.reached(&x.projects[0])), (1, 100, 6));
     }
     #[test]
     fn simpan_dan_pulih() {

@@ -61,6 +61,7 @@ impl Photos {
     }
     /// Gambar foto bulat dari nama pertama yang punya foto; false kalau tidak ada.
     pub fn paint(&mut self, ui: &Ui, r: Rect, names: &[&str]) -> bool {
+        if is_samar() { return false; }
         let Some(t) = names.iter().filter(|n| !n.is_empty()).find_map(|n| self.get(ui.ctx(), n)) else { return false };
         let round = (r.width() / 2.0) as u8;
         ui.painter().rect_filled(r, round, Color32::WHITE);

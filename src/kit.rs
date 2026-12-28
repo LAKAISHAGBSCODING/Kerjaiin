@@ -6,34 +6,84 @@ pub use eframe::egui::{self, pos2, vec2, Align, Align2, Button, Color32, FontFam
 pub use egui_phosphor::{fill as fi, regular as ic};
 use std::sync::Arc;
 
-pub const INK: Color32 = Color32::from_rgb(28, 28, 30);
-pub const MUTED: Color32 = Color32::from_rgb(109, 109, 116);
-pub const ACCENT: Color32 = Color32::from_rgb(0, 113, 240);
-pub const DANGER: Color32 = Color32::from_rgb(214, 40, 32);
-pub const GREEN: Color32 = Color32::from_rgb(30, 142, 65);
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn is_dark() -> bool { DARK.load(std::sync::atomic::Ordering::Relaxed) }
+/// Warna yang ikut tema: (terang, gelap).
+fn duo(l: Rgb, d: Rgb) -> Color32 { rgb(if is_dark() { d } else { l }) }
+pub fn ink() -> Color32 { duo([28, 28, 30], [242, 242, 247]) }
+/// Teks isi yang panjang: sedikit lebih lembut dari `ink`.
+pub fn soft_ink() -> Color32 { duo([72, 72, 78], [200, 200, 207]) }
+pub fn muted() -> Color32 { duo([109, 109, 116], [161, 161, 170]) }
+pub fn faint() -> Color32 { duo([174, 174, 184], [99, 99, 106]) }
+pub fn accent() -> Color32 { duo([0, 113, 240], [64, 148, 255]) }
+pub fn danger() -> Color32 { duo([214, 40, 32], [255, 105, 97]) }
+pub fn green() -> Color32 { duo([30, 142, 65], [72, 199, 116]) }
 pub const STAR: Color32 = Color32::from_rgb(255, 149, 0);
-pub const BG: Color32 = Color32::from_rgb(242, 242, 247);
-pub const SIDE: Color32 = Color32::from_rgb(249, 249, 251);
-pub const FILL: Color32 = Color32::from_rgb(233, 233, 239);
-pub const HOVER: Color32 = Color32::from_rgb(221, 221, 229);
-pub const LINE: Color32 = Color32::from_rgb(229, 229, 234);
-pub const PICK: Color32 = Color32::from_rgb(221, 236, 255);
+pub fn bg() -> Color32 { duo([242, 242, 247], [22, 22, 24]) }
+pub fn side() -> Color32 { duo([249, 249, 251], [30, 30, 33]) }
+/// Kartu, baris, dan jendela isian.
+pub fn surface() -> Color32 { duo([255, 255, 255], [38, 38, 41]) }
+/// Isian di atas kartu, dan titik kosong.
+pub fn well() -> Color32 { duo([240, 240, 245], [54, 54, 58]) }
+/// Baris yang sedang ditunjuk.
+pub fn glow() -> Color32 { duo([246, 246, 250], [47, 47, 51]) }
+pub fn fill() -> Color32 { duo([233, 233, 239], [58, 58, 62]) }
+pub fn column() -> Color32 { duo([233, 233, 239], [30, 30, 33]) }
+pub fn hover() -> Color32 { duo([221, 221, 229], [72, 72, 77]) }
+pub fn line() -> Color32 { duo([229, 229, 234], [56, 56, 60]) }
+pub fn pick() -> Color32 { duo([221, 236, 255], [24, 44, 76]) }
+
+// ---------- Mode samar ----------
+static SAMAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn samar_file() -> std::path::PathBuf { data::dir().join("samar") }
+/// Mode samar hanya berlaku selama halaman Hari ini yang tampil.
+static HOME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub fn set_home(on: bool) { HOME.store(on, std::sync::atomic::Ordering::Relaxed); }
+/// Tombolnya nyala atau tidak.
+pub fn samar_on() -> bool { SAMAR.load(std::sync::atomic::Ordering::Relaxed) }
+/// Yang sedang digambar harus disamarkan atau tidak.
+pub fn is_samar() -> bool { samar_on() && HOME.load(std::sync::atomic::Ordering::Relaxed) }
+/// Diingat di berkas sendiri, jadi tidak ikut berubah oleh Urungkan atau Pulihkan cadangan.
+pub fn set_samar(on: bool) {
+    SAMAR.store(on, std::sync::atomic::Ordering::Relaxed);
+    if on { let _ = std::fs::create_dir_all(data::dir()).and_then(|_| std::fs::write(samar_file(), "")); } else { let _ = std::fs::remove_file(samar_file()); }
+}
+pub fn load_samar() { SAMAR.store(samar_file().exists(), std::sync::atomic::Ordering::Relaxed); }
+fn dots(s: &str) -> String { s.split_whitespace().take(3).map(|w| "\u{2022}".repeat(w.chars().count().clamp(3, 8))).collect::<Vec<_>>().join(" ") }
+/// Teks milik pengguna untuk ditampilkan: apa adanya, atau titik-titik saat Mode samar.
+pub fn hid(s: &str) -> String { if is_samar() { dots(s) } else { s.into() } }
+/// Nama yang tetap bisa dibedakan saat Mode samar: "Akun 1", "Proyek 2".
+pub fn label<T: data::HasId>(v: &[T], id: Id, kind: &str, name: &str) -> String {
+    if is_samar() { format!("{kind} {}", v.iter().position(|x| x.id() == id).map_or(0, |i| i + 1)) } else { name.into() }
+}
+pub fn shown(v: &[Tag], kind: &str) -> Vec<Tag> { v.iter().map(|t| Tag { name: label(v, t.id, kind, &t.name), ..t.clone() }).collect() }
 
 pub fn rgb(c: Rgb) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }
 pub fn bold_f(s: f32) -> FontId { FontId::new(s, FontFamily::Name("bold".into())) }
 pub fn full(s: f32) -> FontId { FontId::new(s, FontFamily::Name("fill".into())) }
 pub fn reg(s: f32) -> FontId { FontId::proportional(s) }
 pub fn bold(t: impl Into<String>) -> RichText { RichText::new(t).family(FontFamily::Name("bold".into())) }
-pub fn dim(t: impl Into<String>) -> RichText { RichText::new(t).size(13.0).color(MUTED) }
+pub fn dim(t: impl Into<String>) -> RichText { RichText::new(t).size(13.0).color(muted()) }
 pub fn tint(c: Color32, a: f32) -> Color32 {
-    let f = |x: u8| (255.0 + (x as f32 - 255.0) * a) as u8;
-    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
+    // Di tema gelap campurannya ditambah sedikit supaya warnanya tetap terasa.
+    let (b, a) = (surface(), if is_dark() { a * 1.5 } else { a });
+    let f = |x: u8, y: u8| (y as f32 + (x as f32 - y as f32) * a) as u8;
+    Color32::from_rgb(f(c.r(), b.r()), f(c.g(), b.g()), f(c.b(), b.b()))
 }
-/// Versi lebih tua supaya teks berwarna tetap terbaca di latar terang.
-pub fn deep(c: Color32) -> Color32 {
-    let l = (c.r() as f32 * 0.299 + c.g() as f32 * 0.587 + c.b() as f32 * 0.114) / 255.0;
+fn light_of(c: Color32) -> f32 { (c.r() as f32 * 0.299 + c.g() as f32 * 0.587 + c.b() as f32 * 0.114) / 255.0 }
+/// Cukup tua untuk latar bertulisan putih.
+pub fn strong(c: Color32) -> Color32 {
+    let l = light_of(c);
     let k = if l > 0.42 { 0.42 / l } else { 1.0 };
     Color32::from_rgb((c.r() as f32 * k) as u8, (c.g() as f32 * k) as u8, (c.b() as f32 * k) as u8)
+}
+/// Teks berwarna yang tetap terbaca: lebih tua di tema terang, lebih muda di tema gelap.
+pub fn deep(c: Color32) -> Color32 {
+    if !is_dark() { return strong(c); }
+    let l = light_of(c);
+    let t = if l < 0.62 { (0.62 - l) / (1.0 - l) } else { 0.0 };
+    let f = |x: u8| (x as f32 + (255.0 - x as f32) * t) as u8;
+    Color32::from_rgb(f(c.r()), f(c.g()), f(c.b()))
 }
 
 pub fn style(ctx: &egui::Context) {
@@ -58,6 +108,18 @@ pub fn style(ctx: &egui::Context) {
     }
     f.families.insert(FontFamily::Name("fill".into()), vec!["phf".into()]);
     ctx.set_fonts(f);
+    look(ctx);
+}
+/// 0 = terang, 1 = gelap, 2 = ikut Windows. Mengembalikan true kalau berganti.
+pub fn set_theme(ctx: &egui::Context, mode: u8) -> bool {
+    let dark = match mode { 1 => true, 2 => ctx.system_theme() == Some(egui::Theme::Dark), _ => false };
+    if dark == is_dark() { return false; }
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+    look(ctx);
+    true
+}
+fn look(ctx: &egui::Context) {
+    // Warnanya diatur sendiri, jadi cukup satu tema egui.
     ctx.set_theme(egui::Theme::Light);
     ctx.style_mut_of(egui::Theme::Light, |s| {
         use egui::TextStyle::*;
@@ -72,39 +134,39 @@ pub fn style(ctx: &egui::Context) {
         let v = &mut s.visuals;
         v.text_cursor.blink = false; // Kursor berkedip membuat seluruh jendela digambar ulang terus.
         for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
-            (w.corner_radius, w.expansion, w.bg_stroke, w.weak_bg_fill, w.bg_fill) = (10.into(), 0.0, Stroke::NONE, FILL, FILL);
+            (w.corner_radius, w.expansion, w.bg_stroke, w.weak_bg_fill, w.bg_fill) = (10.into(), 0.0, Stroke::NONE, fill(), fill());
         }
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, LINE);
-        v.widgets.hovered.weak_bg_fill = HOVER;
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(205, 205, 215);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, line());
+        v.widgets.hovered.weak_bg_fill = hover();
+        v.widgets.active.weak_bg_fill = duo([205, 205, 215], [84, 84, 90]);
         v.widgets.active.expansion = -1.5;
         v.window_corner_radius = 18.into();
         v.menu_corner_radius = 14.into();
-        v.window_stroke = Stroke::new(1.0_f32, LINE);
+        v.window_stroke = Stroke::new(1.0_f32, line());
         v.popup_shadow = egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(28) };
         v.window_shadow = v.popup_shadow;
-        v.override_text_color = Some(INK);
-        v.panel_fill = BG;
-        v.window_fill = Color32::WHITE;
-        v.extreme_bg_color = Color32::from_rgb(240, 240, 245);
-        v.selection.bg_fill = Color32::from_rgb(190, 219, 255);
-        v.selection.stroke = Stroke::new(1.5_f32, ACCENT);
+        v.override_text_color = Some(ink());
+        v.panel_fill = bg();
+        v.window_fill = surface();
+        v.extreme_bg_color = well();
+        v.selection.bg_fill = duo([190, 219, 255], [36, 80, 140]);
+        v.selection.stroke = Stroke::new(1.5_f32, accent());
     });
 }
 
-pub fn primary(t: impl Into<String>) -> Button<'static> { Button::new(bold(t).color(Color32::WHITE)).fill(ACCENT) }
+pub fn primary(t: impl Into<String>) -> Button<'static> { Button::new(bold(t).color(Color32::WHITE)).fill(strong(accent())) }
 pub fn quiet(t: &str, c: Color32) -> Button<'static> { Button::new(RichText::new(t).color(c)).frame(false) }
 
 /// Tombol ikon bulat kecil.
 pub fn icon_btn(ui: &mut Ui, g: &str, tip: &str, c: Color32) -> Response {
     let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-    if resp.hovered() { ui.painter().rect_filled(r, 10.0, FILL); }
+    if resp.hovered() { ui.painter().rect_filled(r, 10.0, fill()); }
     ui.painter().text(r.center(), Align2::CENTER_CENTER, g, reg(17.0), c);
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }
-pub fn card() -> egui::Frame { egui::Frame::new().fill(Color32::WHITE).corner_radius(16).inner_margin(Margin::symmetric(16, 12)) }
+pub fn card() -> egui::Frame { egui::Frame::new().fill(surface()).corner_radius(16).inner_margin(Margin::symmetric(16, 12)) }
 /// Kartu berisi baris-baris; tepinya ditangani tiap baris.
-pub fn group() -> egui::Frame { egui::Frame::new().fill(Color32::WHITE).corner_radius(14).inner_margin(Margin::symmetric(0, 2)) }
+pub fn group() -> egui::Frame { egui::Frame::new().fill(surface()).corner_radius(14).inner_margin(Margin::symmetric(0, 2)) }
 
 pub fn section(ui: &mut Ui, t: &str, c: Color32) {
     ui.add_space(8.0);
@@ -114,7 +176,7 @@ pub fn empty(ui: &mut Ui, g: &str, t: &str, sub: &str) {
     card().show(ui, |ui| ui.vertical_centered(|ui| {
         ui.set_width(ui.available_width());
         ui.add_space(14.0);
-        ui.label(RichText::new(g).font(full(30.0)).color(Color32::from_rgb(174, 174, 184)));
+        ui.label(RichText::new(g).font(full(30.0)).color(faint()));
         ui.label(bold(t));
         if !sub.is_empty() { ui.label(dim(sub)); }
         ui.add_space(14.0);
@@ -122,10 +184,10 @@ pub fn empty(ui: &mut Ui, g: &str, t: &str, sub: &str) {
 }
 
 pub fn field(ui: &mut Ui, s: &mut String, hint: &str, w: f32) -> Response {
-    ui.add(egui::TextEdit::singleline(s).hint_text(RichText::new(hint).color(Color32::from_rgb(142, 142, 150))).desired_width(w - 24.0).margin(Margin::symmetric(12, 9)))
+    ui.add(egui::TextEdit::singleline(s).hint_text(RichText::new(hint).color(muted())).desired_width(w - 24.0).margin(Margin::symmetric(12, 9)))
 }
 pub fn area(ui: &mut Ui, s: &mut String, hint: &str, rows: usize) -> Response {
-    ui.add(egui::TextEdit::multiline(s).hint_text(RichText::new(hint).color(Color32::from_rgb(142, 142, 150))).desired_width(ui.available_width() - 24.0).desired_rows(rows).margin(Margin::symmetric(12, 9)))
+    ui.add(egui::TextEdit::multiline(s).hint_text(RichText::new(hint).color(muted())).desired_width(ui.available_width() - 24.0).desired_rows(rows).margin(Margin::symmetric(12, 9)))
 }
 
 pub fn paint_tick(p: &egui::Painter, c: egui::Pos2, on: bool, col: Color32) {
@@ -134,7 +196,7 @@ pub fn paint_tick(p: &egui::Painter, c: egui::Pos2, on: bool, col: Color32) {
         let s = Stroke::new(2.0_f32, Color32::WHITE);
         p.line_segment([c + vec2(-4.5, 0.5), c + vec2(-1.2, 3.8)], s);
         p.line_segment([c + vec2(-1.2, 3.8), c + vec2(4.8, -3.6)], s);
-    } else { p.circle(c, 10.5, Color32::WHITE, Stroke::new(1.5_f32, Color32::from_rgb(178, 178, 188))); }
+    } else { p.circle(c, 10.5, surface(), Stroke::new(1.5_f32, duo([178, 178, 188], [120, 120, 128]))); }
 }
 
 /// Teks satu baris, dipotong dengan titik-titik kalau kepanjangan. Mengembalikan lebarnya.
@@ -167,9 +229,10 @@ pub fn row(ui: &mut Ui, key: impl std::hash::Hash, d: Row) -> Hit {
     let h = if d.sub.is_empty() { 46.0 } else { 58.0 };
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let id = ui.id().with(key);
+    if !ui.is_rect_visible(r) { return Hit { tick: false, open: false }; }
     let resp = ui.interact(r, id, Sense::click());
     let p = ui.painter().clone();
-    if resp.hovered() { p.rect_filled(r.shrink2(vec2(4.0, 1.0)), 10.0, Color32::from_rgb(246, 246, 250)); }
+    if resp.hovered() { p.rect_filled(r.shrink2(vec2(4.0, 1.0)), 10.0, glow()); }
     let mut x = r.left() + 16.0;
     let mut tick = false;
     if let Some((on, c)) = d.tick {
@@ -190,14 +253,14 @@ pub fn row(ui: &mut Ui, key: impl std::hash::Hash, d: Row) -> Hit {
     let y = if d.sub.is_empty() { r.center().y } else { r.center().y - 9.5 };
     let mut tx = x;
     if d.star { p.text(pos2(tx, y), Align2::LEFT_CENTER, fi::STAR, full(14.0), STAR); tx += 20.0; }
-    let w = line_text(&p, pos2(tx, y), d.title, reg(14.5), if d.strike { MUTED } else { INK }, end - tx, d.strike);
+    let w = line_text(&p, pos2(tx, y), d.title, reg(14.5), if d.strike { muted() } else { ink() }, end - tx, d.strike);
     let mut sx = x;
     for (i, (t, c)) in d.sub.iter().enumerate() {
-        if i > 0 { sx += line_text(&p, pos2(sx, y + 20.0), "  ·  ", reg(12.5), MUTED, 40.0, false); }
+        if i > 0 { sx += line_text(&p, pos2(sx, y + 20.0), "  ·  ", reg(12.5), muted(), 40.0, false); }
         if end - sx < 24.0 { break; }
         sx += line_text(&p, pos2(sx, y + 20.0), t, reg(12.5), *c, end - sx, false);
     }
-    if !d.last { p.hline(x..=r.right(), r.bottom(), Stroke::new(1.0_f32, LINE)); }
+    if !d.last { p.hline(x..=r.right(), r.bottom(), Stroke::new(1.0_f32, line())); }
     let open = resp.clicked() && !tick;
     if w >= end - tx - 2.0 { resp.on_hover_text(d.title); }
     Hit { tick, open }
@@ -205,7 +268,7 @@ pub fn row(ui: &mut Ui, key: impl std::hash::Hash, d: Row) -> Hit {
 
 pub fn bar(ui: &mut Ui, w: f32, f: f32, c: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(w, 7.0), Sense::hover());
-    ui.painter().rect_filled(r, 3.5, FILL);
+    ui.painter().rect_filled(r, 3.5, fill());
     if f > 0.0 { ui.painter().rect_filled(r.with_max_x(r.left() + (r.width() * f.min(1.0)).max(7.0)), 3.5, c); }
 }
 
@@ -216,18 +279,18 @@ fn soft(ui: &Ui, id: egui::Id, to: f32) -> f32 { ui.ctx().animate_value_with_tim
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, cur: &mut T, items: &[(T, &str)], w: f32) -> bool {
     let (r, _) = ui.allocate_exact_size(vec2(w, 36.0), Sense::hover());
     let w = (w - 6.0) / items.len() as f32;
-    ui.painter().rect_filled(r, 11.0, FILL);
+    ui.painter().rect_filled(r, 11.0, fill());
     let id = ui.id().with(("tab", items[0].1));
     let at = items.iter().position(|x| x.0 == *cur).unwrap_or(0);
     let x = soft(ui, id.with("geser"), at as f32);
     let knob = Rect::from_min_size(r.min + vec2(3.0 + x * w, 3.0), vec2(w, 30.0));
     ui.painter().add(egui::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(26) }.as_shape(knob, 9.0));
-    ui.painter().rect_filled(knob, 9.0, Color32::WHITE);
+    ui.painter().rect_filled(knob, 9.0, duo([255, 255, 255], [99, 99, 105]));
     let mut ch = false;
     for (i, (v, t)) in items.iter().enumerate() {
         let c = Rect::from_min_size(r.min + vec2(3.0 + i as f32 * w, 3.0), vec2(w, 30.0));
         if ui.interact(c, id.with(i), Sense::click()).clicked() && *cur != *v { *cur = *v; ch = true; }
-        ui.painter().text(c.center(), Align2::CENTER_CENTER, t, if i == at { bold_f(13.5) } else { reg(13.5) }, INK);
+        ui.painter().text(c.center(), Align2::CENTER_CENTER, t, if i == at { bold_f(13.5) } else { reg(13.5) }, ink());
     }
     ch
 }
@@ -240,14 +303,14 @@ pub fn chips(ui: &mut Ui, cur: &mut Option<Id>, tags: &[Tag]) -> Option<Tags> {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let mut one = |ui: &mut Ui, v: Option<Id>, t: &str, c: Color32| {
             let on = *cur == v;
-            let b = Button::new(RichText::new(t).size(13.5).color(if on { Color32::WHITE } else { INK })).fill(if on { deep(c) } else { Color32::WHITE }).corner_radius(17);
+            let b = Button::new(RichText::new(t).size(13.5).color(if on { Color32::WHITE } else { ink() })).fill(if on { strong(c) } else { surface() }).corner_radius(17);
             let r = ui.add(b);
             if r.clicked() { *cur = if on { None } else { v }; }
             r
         };
-        one(ui, None, "Semua", ACCENT);
+        one(ui, None, "Semua", accent());
         for t in tags { if one(ui, Some(t.id), &t.name, rgb(t.color)).secondary_clicked() { ask = Some(Tags::Edit(t.clone())); } }
-        ui.menu_button(RichText::new(ic::PENCIL_SIMPLE).size(15.0).color(MUTED), |ui| {
+        ui.menu_button(RichText::new(ic::PENCIL_SIMPLE).size(15.0).color(muted()), |ui| {
             ui.set_width(220.0);
             ui.spacing_mut().item_spacing.y = 0.0;
             ui.horizontal(|ui| { ui.add_space(10.0); ui.label(dim("Klik yang mau diubah")); });
@@ -260,11 +323,11 @@ pub fn chips(ui: &mut Ui, cur: &mut Option<Id>, tags: &[Tag]) -> Option<Tags> {
 
 pub fn menu_item(ui: &mut Ui, dot: Option<Color32>, t: &str, on: bool) -> bool {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    if resp.hovered() { ui.painter().rect_filled(r, 9.0, BG); }
+    if resp.hovered() { ui.painter().rect_filled(r, 9.0, bg()); }
     let mut x = r.left() + 10.0;
     if let Some(c) = dot { ui.painter().circle_filled(pos2(x + 5.0, r.center().y), 5.0, c); x += 19.0; }
-    line_text(ui.painter(), pos2(x, r.center().y), t, reg(14.5), INK, r.right() - x - 28.0, false);
-    if on { ui.painter().text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, ic::CHECK, reg(16.0), ACCENT); }
+    line_text(ui.painter(), pos2(x, r.center().y), t, reg(14.5), ink(), r.right() - x - 28.0, false);
+    if on { ui.painter().text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, ic::CHECK, reg(16.0), accent()); }
     if resp.clicked() { ui.close_menu(); }
     resp.clicked()
 }
@@ -303,14 +366,14 @@ pub fn pick_date(ui: &mut Ui, cur: &mut Option<NaiveDate>, today: NaiveDate, non
         let id = ui.id().with("bulan");
         let mut m = ui.data(|d| d.get_temp::<NaiveDate>(id)).unwrap_or(cur.unwrap_or(today)).with_day(1).unwrap();
         ui.horizontal(|ui| {
-            if icon_btn(ui, ic::CARET_LEFT, "Bulan sebelumnya", ACCENT).clicked() { m = m - Months::new(1); }
+            if icon_btn(ui, ic::CARET_LEFT, "Bulan sebelumnya", accent()).clicked() { m = m - Months::new(1); }
             let (r, _) = ui.allocate_exact_size(vec2(252.0 - 64.0, 32.0), Sense::hover());
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{} {}", data::BULAN[m.month0() as usize], m.year()), bold_f(14.5), INK);
-            if icon_btn(ui, ic::CARET_RIGHT, "Bulan berikutnya", ACCENT).clicked() { m = m + Months::new(1); }
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, format!("{} {}", data::BULAN[m.month0() as usize], m.year()), bold_f(14.5), ink());
+            if icon_btn(ui, ic::CARET_RIGHT, "Bulan berikutnya", accent()).clicked() { m = m + Months::new(1); }
         });
         ui.data_mut(|d| d.insert_temp(id, m));
         let (r, _) = ui.allocate_exact_size(vec2(252.0, 22.0), Sense::hover());
-        for (i, h) in data::HARI.iter().enumerate() { ui.painter().text(r.min + vec2(18.0 + i as f32 * 36.0, 11.0), Align2::CENTER_CENTER, &h[..1], reg(12.0), MUTED); }
+        for (i, h) in data::HARI.iter().enumerate() { ui.painter().text(r.min + vec2(18.0 + i as f32 * 36.0, 11.0), Align2::CENTER_CENTER, &h[..1], reg(12.0), muted()); }
         let first = data::monday(m);
         let (g, _) = ui.allocate_exact_size(vec2(252.0, 6.0 * 32.0), Sense::hover());
         for k in 0..42 {
@@ -319,8 +382,8 @@ pub fn pick_date(ui: &mut Ui, cur: &mut Option<NaiveDate>, today: NaiveDate, non
             let c = Rect::from_min_size(g.min + vec2((k % 7) as f32 * 36.0, (k / 7) as f32 * 32.0), vec2(36.0, 32.0));
             let resp = ui.interact(c, id.with(k), Sense::click());
             let on = *cur == Some(d);
-            if on { ui.painter().circle_filled(c.center(), 15.0, ACCENT); } else if resp.hovered() { ui.painter().circle_filled(c.center(), 15.0, FILL); }
-            ui.painter().text(c.center(), Align2::CENTER_CENTER, d.day(), if d == today { bold_f(14.0) } else { reg(14.0) }, if on { Color32::WHITE } else if d == today { ACCENT } else { INK });
+            if on { ui.painter().circle_filled(c.center(), 15.0, accent()); } else if resp.hovered() { ui.painter().circle_filled(c.center(), 15.0, fill()); }
+            ui.painter().text(c.center(), Align2::CENTER_CENTER, d.day(), if d == today { bold_f(14.0) } else { reg(14.0) }, if on { Color32::WHITE } else if d == today { accent() } else { ink() });
             if resp.clicked() { *cur = Some(d); ui.close_menu(); }
         }
     });
@@ -341,7 +404,7 @@ pub fn pick_color(ui: &mut Ui, cur: &mut Rgb) {
 pub fn form(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(96.0, 34.0), Sense::hover());
-        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, reg(13.5), MUTED);
+        ui.painter().text(r.left_center(), Align2::LEFT_CENTER, label, reg(13.5), muted());
         add(ui);
     });
 }
@@ -365,7 +428,7 @@ pub fn window_buttons(ui: &mut Ui) {
     ].into_iter().enumerate() {
         let r = Rect::from_min_size(all.min + vec2(i as f32 * 24.0, 0.0), vec2(24.0, 26.0));
         let resp = ui.interact(r, ui.id().with(tip), Sense::click()).on_hover_text(tip);
-        ui.painter().circle_filled(r.center(), 7.5, if focus || near { c } else { Color32::from_rgb(209, 209, 214) });
+        ui.painter().circle_filled(r.center(), 7.5, if focus || near { c } else { duo([209, 209, 214], [84, 84, 90]) });
         if near { ui.painter().text(r.center(), Align2::CENTER_CENTER, g, reg(10.0), Color32::from_black_alpha(170)); }
         if resp.clicked() { ui.ctx().send_viewport_cmd(cmd); }
     }
@@ -375,7 +438,7 @@ pub fn resize_edges(ctx: &egui::Context) {
     use egui::{viewport::ResizeDirection as D, CursorIcon as C};
     if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) { return; }
     let r = ctx.screen_rect();
-    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "tepi".into())).rect_stroke(r, 8.0, Stroke::new(1.0_f32, Color32::from_black_alpha(36)), egui::StrokeKind::Inside);
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, "tepi".into())).rect_stroke(r, 8.0, Stroke::new(1.0_f32, if is_dark() { Color32::from_white_alpha(30) } else { Color32::from_black_alpha(36) }), egui::StrokeKind::Inside);
     let Some(p) = ctx.input(|i| i.pointer.latest_pos()) else { return };
     let (e, k) = (5.0, 12.0);
     let (w, a, n, s) = (p.x < r.left() + e, p.x > r.right() - e, p.y < r.top() + e, p.y > r.bottom() - e);
@@ -389,4 +452,14 @@ pub fn resize_edges(ctx: &egui::Context) {
     };
     ctx.set_cursor_icon(c);
     if ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d)); }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn samar_tidak_membocorkan_huruf() {
+        let s = super::dots("CubeKu Open 2027 rahasia\nbaris dua");
+        assert!(s.chars().all(|c| c == '\u{2022}' || c == ' '), "{s}");
+        assert_eq!(s.split(' ').count(), 3);
+    }
 }
