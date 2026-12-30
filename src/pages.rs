@@ -61,6 +61,8 @@ impl App {
                 self.say(ctx, t, Some(was));
             }
             Act::Reopen(id) => { if let Some(t) = self.d.tasks.iter_mut().find(|t| t.id == id) { t.done = None; } }
+            // Nama di tombol bisa sedang disamarkan; yang diubah selalu yang asli.
+            Act::Edit(Edit::Account(t)) => { let t = get(&self.d.accounts, Some(t.id)).cloned().unwrap_or(t); self.start_edit(Edit::Account(t), false) }
             Act::Edit(e) => self.start_edit(e, false),
             Act::New(e) => self.start_edit(e, true),
             Act::Go(p) => self.go(p),
@@ -215,7 +217,7 @@ impl App {
                         group().show(ui, |ui| { ui.spacing_mut().item_spacing.y = 0.0; for (i, c) in cs.iter().enumerate() {
                             let a = get(&self.d.accounts, c.account);
                             let mut sub = vec![(STAGES[c.stage].to_string(), muted())];
-                            if let Some(a) = a { sub.insert(0, (label(&self.d.accounts, a.id, "Akun", &a.name), deep(rgb(a.color)))); }
+                            if let Some(a) = a { sub.insert(0, (acc_name(&a.name), deep(rgb(a.color)))); }
                             let d = c.due.unwrap_or(t);
                             if row(ui, ("konten", c.id), Row { title: &hid(&c.title), sub, badge: Some((fi::VIDEO_CAMERA, a.map_or(muted(), |a| rgb(a.color)))), right: Some((near(d, t), due_color(d, t))), last: i + 1 == cs.len(), ..Default::default() }).open { acts.push(Act::Edit(Edit::Content((*c).clone()))); }
                         } });
@@ -424,7 +426,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     ui.label(bold(format!("{n} / {}", p.target)).size(22.0));
-                    ui.label(dim(match get(&self.d.accounts, p.account) { _ if n >= p.target => "Tercapai!".to_string(), Some(a) => format!("{} lagi, bertambah sendiri dari konten {}", p.target - n, a.name), None => format!("{} lagi", p.target - n) }));
+                    ui.label(dim(match get(&self.d.accounts, p.account) { _ if n >= p.target => "Tercapai!".to_string(), Some(a) => format!("{} lagi, bertambah sendiri dari konten {}", p.target - n, acc_name(&a.name)), None => format!("{} lagi", p.target - n) }));
                     if p.account.is_none() { ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.add(Button::new(RichText::new(format!("{}  Tambah satu", ic::PLUS)).color(accent())).fill(pick())).clicked() { if let Some(x) = self.d.projects.iter_mut().find(|x| x.id == p.id) { x.start += 1; } }
                         if p.start > 0 && ui.add(Button::new(ic::MINUS).fill(fill())).on_hover_text("Kurangi satu").clicked() { if let Some(x) = self.d.projects.iter_mut().find(|x| x.id == p.id) { x.start -= 1; } }
@@ -500,7 +502,7 @@ impl App {
         });
         ui.add_space(8.0);
         if self.report { return self.report_page(ui, acts); }
-        let tags = shown(&self.d.accounts, "Akun");
+        let tags = shown_acc(&self.d.accounts);
         if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
         ui.add_space(4.0);
         let gap = 8.0;
@@ -554,7 +556,7 @@ impl App {
         let mut y = r.top() + 11.0;
         if let Some(a) = a {
             p.circle_filled(pos2(r.left() + 15.0, y + 6.0), 4.0, rgb(a.color));
-            line_text(&p, pos2(r.left() + 24.0, y + 6.0), &label(&self.d.accounts, a.id, "Akun", &a.name), reg(11.5), deep(rgb(a.color)), w - 34.0, false);
+            line_text(&p, pos2(r.left() + 24.0, y + 6.0), &acc_name(&a.name), reg(11.5), deep(rgb(a.color)), w - 34.0, false);
             y += 18.0;
         }
         let gh = g.size().y;
@@ -576,7 +578,7 @@ impl App {
     // ---------- Bank ide ----------
     fn ideas_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if self.header(ui, "Bank ide", "Angle yang sudah dipakai turun ke bawah, jadi yang di atas selalu yang segar.", Some("Ide baru")) { acts.push(Act::New(Edit::Idea(Idea { account: self.acc, ..Default::default() }))); }
-        let tags = shown(&self.d.accounts, "Akun");
+        let tags = shown_acc(&self.d.accounts);
         ui.horizontal(|ui| {
             egui::Frame::new().fill(surface()).corner_radius(11).show(ui, |ui| { ui.visuals_mut().extreme_bg_color = surface(); field(ui, &mut self.find, "Cari ide atau hook", 220.0) });
             if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
@@ -595,7 +597,7 @@ impl App {
                 group().show(ui, |ui| { ui.spacing_mut().item_spacing.y = 0.0; let n = v.len(); for (j, i) in v.into_iter().enumerate() {
                     let y0 = ui.cursor().top();
                     let mut sub = vec![];
-                    if let Some(a) = get(&self.d.accounts, i.account) { sub.push((label(&self.d.accounts, a.id, "Akun", &a.name), deep(rgb(a.color)))); }
+                    if let Some(a) = get(&self.d.accounts, i.account) { sub.push((acc_name(&a.name), deep(rgb(a.color)))); }
                     if !i.hook.is_empty() { sub.push((format!("Hook: {}", hid(&i.hook)), muted())); }
                     sub.push(match i.used.last() { Some(d) => (format!("dipakai {}x, terakhir {}", i.used.len(), mid(*d, self.today)), muted()), None => ("belum dipakai".into(), green()) });
                     let h = row(ui, ("ide", i.id), Row { title: &hid(&i.text), sub, right: Some((" ".repeat(26), muted())), last: j + 1 == n, ..Default::default() });
@@ -629,7 +631,7 @@ impl App {
         }
         let mut go = None;
         if !l.ready() {
-            ui.label(dim("Semua halaman kerja bisa dibuka di HP dan selalu sama dengan laptop. Gratis, pakai akun Cloudflare-mu sendiri. Isinya dikunci dulu sebelum dikirim, dan login Instagram atau TikTok tidak ikut."));
+            ui.label(dim("Semua halaman kerja bisa dibuka di HP dan selalu sama dengan laptop. Gratis, pakai akun Cloudflare-mu sendiri. Isinya dikunci dulu sebelum dikirim, dan login akun sosmed tidak ikut."));
             if ui.add(primary("Siapkan")).clicked() { go = Some(false); }
         } else {
             let s = sync::status();
@@ -695,7 +697,7 @@ impl App {
             card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(bold("Mode samar").size(15.0));
-                ui.label(dim(format!("Menyamarkan nama-nama di halaman Hari ini saat ada orang di sekitar. Halaman lain tetap biasa. {} dari aplikasi mana pun, atau tombol mata di kiri atas.", win::HOTKEY_SAMAR)));
+                ui.label(dim(format!("Menyamarkan nama-nama di halaman Hari ini, dan nama akun di semua halaman, saat ada orang di sekitar. {} dari aplikasi mana pun, atau tombol mata di kiri atas.", win::HOTKEY_SAMAR)));
                 let mut on = samar_on();
                 if segmented(ui, &mut on, &[(false, "Mati"), (true, "Nyala")], 180.0) { set_samar(on); }
             });

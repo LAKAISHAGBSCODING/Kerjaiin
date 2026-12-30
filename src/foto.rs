@@ -35,7 +35,7 @@ struct Msg { user: String, photo: String }
 pub fn read(msg: &str) -> Option<(String, Option<Vec<u8>>)> {
     if msg.len() > 400_000 { return None; }
     let m: Msg = serde_json::from_str(msg).ok()?;
-    let ok = !m.user.is_empty() && m.user.len() <= 40 && m.user.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_');
+    let ok = !m.user.is_empty() && m.user.len() <= 40 && m.user.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c));
     Some((if ok { m.user } else { String::new() }, m.photo.strip_prefix("data:image/png;base64,").and_then(unbase64)))
 }
 
@@ -61,7 +61,7 @@ impl Photos {
     }
     /// Gambar foto bulat dari nama pertama yang punya foto; false kalau tidak ada.
     pub fn paint(&mut self, ui: &Ui, r: Rect, names: &[&str]) -> bool {
-        if is_samar() { return false; }
+        if samar_on() { return false; }
         let Some(t) = names.iter().filter(|n| !n.is_empty()).find_map(|n| self.get(ui.ctx(), n)) else { return false };
         let round = (r.width() / 2.0) as u8;
         ui.painter().rect_filled(r, round, Color32::WHITE);

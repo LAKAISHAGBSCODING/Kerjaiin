@@ -1,4 +1,4 @@
-//! Halaman IG dan TikTok di dalam jendela Kerjain, memakai WebView2 bawaan Windows.
+//! Halaman IG, TikTok, dan YouTube di dalam jendela Kerjain, memakai WebView2 bawaan Windows.
 //! Tiap akun punya profil sendiri. Dipakai hanya dari thread jendela.
 
 #[derive(Clone, PartialEq, Debug)]
@@ -101,7 +101,7 @@ mod imp {
             if let Ok(p) = c.CoreWebView2() {
                 if let Ok(s) = p.Settings() { let _ = s.SetAreDevToolsEnabled(false); let _ = s.SetIsStatusBarEnabled(false); }
                 paint(&c, crate::kit::is_dark());
-                let js = match profile.as_str() { "claude" => include_str!("claude.js"), "sheet" => include_str!("sheet.js"), _ => concat!(include_str!("foto.js"), "\n", include_str!("tayangan.js")) };
+                let js = match profile.as_str() { "claude" => include_str!("claude.js"), "sheet" => include_str!("sheet.js"), _ => concat!(include_str!("foto.js"), "\n", include_str!("tayangan.js"), "\n", include_str!("youtube.js")) };
                 let _ = p.AddScriptToExecuteOnDocumentCreated(&HSTRING::from(js), &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(()))));
                 let mut t = Default::default();
                 let own = c.clone();
@@ -112,7 +112,7 @@ mod imp {
                     let from = take_pwstr(from);
                     // Hanya dari situs yang memang dibuka Kerjain.
                     let host = from.strip_prefix("https://").and_then(|u| u.split('/').next()).unwrap_or("");
-                    if !["instagram.com", "tiktok.com", "claude.ai"].iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|x| x.ends_with('.'))) { return Ok(()); }
+                    if !["instagram.com", "tiktok.com", "youtube.com", "claude.ai"].iter().any(|d| host == *d || host.strip_suffix(d).is_some_and(|x| x.ends_with('.'))) { return Ok(()); }
                     a.TryGetWebMessageAsString(&mut msg)?;
                     let msg = take_pwstr(msg);
                     // Nomornya bisa berganti saat sesi disematkan, jadi dicari lewat halamannya.

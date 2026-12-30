@@ -1,9 +1,9 @@
-// Dijalankan di halaman IG dan TikTok: cari foto dan nama akun yang sedang login, lalu kirim ke Kerjain.
+// Dijalankan di halaman IG, TikTok, dan YouTube: cari foto dan nama akun yang sedang login, lalu kirim ke Kerjain.
 (() => {
   if (window.top !== window || !window.chrome || !window.chrome.webview) return;
   const host = location.hostname;
-  const ig = /(^|\.)instagram\.com$/.test(host), tt = /(^|\.)tiktok\.com$/.test(host);
-  if (!ig && !tt) return;
+  const ig = /(^|\.)instagram\.com$/.test(host), tt = /(^|\.)tiktok\.com$/.test(host), yt = /^(www|studio)\.youtube\.com$/.test(host);
+  if (!ig && !tt && !yt) return;
   const skip = new Set(['explore', 'reels', 'direct', 'accounts', 'stories', 'about', 'legal', 'web', 'emails']);
   const find = () => {
     if (ig) {
@@ -14,6 +14,12 @@
         if (m && i && i.src && !skip.has(m[1]) && !a.closest('main,article,[role="main"],[role="dialog"]')) return { user: m[1], src: i.src };
       }
       return null;
+    }
+    if (yt) {
+      // Tombol akun di pojok kanan atas, baik di YouTube maupun Studio.
+      const i = document.querySelector('#avatar-btn img, ytcp-header #avatar-btn img, ytcp-header #account-button img');
+      const h = document.querySelector('ytd-active-account-header-renderer #channel-handle');
+      return i && /^https:/.test(i.src) ? { user: h ? h.textContent.trim().replace(/^@/, '') : '', src: i.src } : null;
     }
     try {
       const j = JSON.parse(document.getElementById('__UNIVERSAL_DATA_FOR_REHYDRATION__').textContent);

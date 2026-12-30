@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 
 const NO_TITLE: &str = "Reel Instagram";
 /// Satu putaran pengambilan: akun yang antre, yang sedang dibuka, dan hasilnya.
-pub struct Pull { ids: Vec<Id>, k: usize, since: Instant, got: Option<Instant>, /** Terakhir digeser, video paling lama yang sudah terbaca, dan batas awal yang dicari */ moved: Instant, oldest: Option<NaiveDate>, from: NaiveDate, day: NaiveDate, new: usize, upd: usize, fail: Vec<String>, /** Keterangan halaman yang belum terbaca */ why: String, /** View sudah selesai, sekarang membaca caption di kisi profil */ caps: bool, /** Video TikTok yang suka dan komentarnya sudah terbaca di putaran ini */ liked: Vec<String>, /** Akun yang suka dan komentarnya tidak terbaca */ mute: Vec<String>, /** Halaman yang sudah terbuka sebelumnya, jadi tidak ditutup */ had: Vec<Id>, was: Data }
+pub struct Pull { ids: Vec<Id>, k: usize, since: Instant, got: Option<Instant>, /** Terakhir digeser, video paling lama yang sudah terbaca, dan batas awal yang dicari */ moved: Instant, oldest: Option<NaiveDate>, from: NaiveDate, day: NaiveDate, new: usize, upd: usize, fail: Vec<String>, /** Keterangan halaman yang belum terbaca */ why: String, /** View sudah selesai, sekarang membaca caption di kisi profil */ caps: bool, /** Tab Shorts di YouTube Studio terbaca; sesudahnya tab Video */ first: bool, /** Video TikTok yang suka dan komentarnya sudah terbaca di putaran ini */ liked: Vec<String>, /** Akun yang suka dan komentarnya tidak terbaca */ mute: Vec<String>, /** Halaman yang sudah terbuka sebelumnya, jadi tidak ditutup */ had: Vec<Id>, was: Data }
 
 #[derive(serde::Deserialize)]
-struct Item { id: String, n: String, #[serde(default)] t: String, #[serde(default)] r: Option<(String, String)> }
+struct Item { id: String, n: String, #[serde(default)] t: String, /** Tanggal tayang dari halamannya; hanya YouTube */ #[serde(default)] d: Option<NaiveDate>, #[serde(default)] r: Option<(String, String)> }
 #[derive(serde::Deserialize)]
 struct Views { site: String, user: String, items: Vec<Item> }
 #[derive(serde::Deserialize)]
@@ -39,10 +39,12 @@ fn aired(site: Site, id: &str) -> Option<NaiveDateTime> {
             let n = id.bytes().take(11).try_fold(0u128, |n, c| Some(n * 64 + ABC.iter().position(|x| *x == c)? as u128))?;
             (n >> 23) as i64 + 1_314_220_021_721
         }
+        Site::Yt => return None,
     };
     let t = DateTime::from_timestamp_millis(ms)?.with_timezone(&Local).naive_local();
     (t.and_utc().timestamp() > 1_400_000_000).then_some(t)
 }
+fn when(site: Site, i: &Item) -> Option<NaiveDateTime> { if site == Site::Yt { i.d?.and_hms_opt(12, 0, 0) } else { aired(site, &i.id) } }
 /// Baris pertama caption, dipakai sebagai judul.
 fn line(t: &str) -> String { t.split('\n').next().unwrap_or("").trim().chars().take(80).collect() }
 /// Dua caption dianggap sama kalau kata-katanya hampir sama; emoji, tanda baca, dan tagar diabaikan.
@@ -62,7 +64,7 @@ fn alike(a: &str, b: &str) -> bool {
 const NONE: &str = "-";
 fn known(s: &str) -> bool { !s.is_empty() && s != NONE }
 /// Judul dan isinya belum pernah diubah sendiri.
-fn auto(c: &Content) -> bool { c.hook.is_empty() && c.script.is_empty() && (c.title == NO_TITLE || c.title == line(&c.ig_cap) || c.title == line(&c.tt_cap)) }
+fn auto(c: &Content) -> bool { c.hook.is_empty() && c.script.is_empty() && (c.title == NO_TITLE || c.title == line(&c.ig_cap) || c.title == line(&c.tt_cap) || c.title == line(&c.yt_cap)) }
 fn apart(a: NaiveDateTime, b: NaiveDateTime) -> i64 { (a - b).num_minutes().abs() }
 const NEAR: i64 = 14 * 24 * 60;
 
@@ -112,30 +114,57 @@ fn pair(d: &mut Data, account: Id) -> usize {
         let x = d.contents[drop].clone();
         let c = &mut d.contents[keep];
         if keep == j { (c.ig_id, c.ig_cap, c.ig, c.ig_react) = (x.ig_id, x.ig_cap, x.ig.or(c.ig), x.ig_react); } else { (c.tt_id, c.tt_cap, c.tt, c.tt_react) = (x.tt_id, x.tt_cap, x.tt.or(c.tt), x.tt_react); }
+        if c.yt_id.is_empty() { (c.yt_id, c.yt_cap, c.yt, c.yt_react, c.yt_day) = (x.yt_id, x.yt_cap, x.yt.or(c.yt), x.yt_react, x.yt_day); }
         c.posted = c.posted.min(x.posted).or(x.posted);
         d.contents.remove(drop);
+        n += 1;
+    }
+    n + pair_yt(d, account)
+}
+/// Video YouTube menyatu dengan konten yang judul atau caption-nya sama. Jam tayangnya tidak diketahui, jadi tidak pernah ditebak dari tanggal saja.
+fn pair_yt(d: &mut Data, account: Id) -> usize {
+    let mine = |c: &Content| c.stage == LIVE && c.account == Some(account);
+    let mut pick: Vec<(i64, Id, Id)> = vec![];
+    for b in d.contents.iter().filter(|c| mine(c) && auto(c) && !c.yt_id.is_empty() && c.ig_id.is_empty() && c.tt_id.is_empty()) {
+        for a in d.contents.iter().filter(|c| mine(c) && c.yt_id.is_empty()) {
+            let (Some(x), Some(y)) = (a.posted, b.yt_day) else { continue };
+            let gap = (x - y).num_days().abs();
+            if gap <= 14 && [&a.title, &a.ig_cap, &a.tt_cap].iter().any(|t| known(t) && *t != NO_TITLE && alike(t, &b.yt_cap)) { pick.push((gap, a.id, b.id)); }
+        }
+    }
+    pick.sort();
+    let mut n = 0;
+    for (_, a, b) in pick {
+        let at = |d: &Data, id| d.contents.iter().position(|c| c.id == id);
+        let (Some(i), Some(j)) = (at(d, a), at(d, b)) else { continue };
+        if !d.contents[i].yt_id.is_empty() { continue; }
+        let x = d.contents[j].clone();
+        let c = &mut d.contents[i];
+        (c.yt_id, c.yt_cap, c.yt, c.yt_react, c.yt_day) = (x.yt_id, x.yt_cap, x.yt.or(c.yt), x.yt_react, x.yt_day);
+        c.posted = c.posted.min(x.posted).or(x.posted);
+        d.contents.remove(j);
         n += 1;
     }
     n
 }
 /// Masukkan angka dari satu akun ke laporan: (konten baru, konten yang view-nya berubah).
 fn merge(d: &mut Data, s: &Social, items: Vec<Item>, now: NaiveDateTime) -> (usize, usize) {
-    let mut v: Vec<(NaiveDateTime, Item, u64)> = items.into_iter().filter_map(|i| { let t = aired(s.site, &i.id)?; let n = crate::report::count(&i.n)?; (t.date() <= now.date() + chrono::Duration::days(1) && !d.gone.contains(&i.id)).then_some((t, i, n)) }).collect();
+    let mut v: Vec<(NaiveDateTime, Item, u64)> = items.into_iter().filter_map(|i| { let t = when(s.site, &i)?; let n = crate::report::count(&i.n)?; (t.date() <= now.date() + chrono::Duration::days(1) && !d.gone.contains(&i.id)).then_some((t, i, n)) }).collect();
     v.sort_by_key(|x| x.0);
     let (had, mut upd) = (d.contents.len(), 0);
-    let ig = s.site == Site::Ig;
     for (t, i, n) in v {
         let day = t.date();
         let title = line(&i.t);
-        let at = d.contents.iter().position(|c| *(if ig { &c.ig_id } else { &c.tt_id }) == i.id).or_else(|| {
+        let at = d.contents.iter().position(|c| c.id_of(s.site) == i.id).or_else(|| {
             // Yang sudah dicatat sendiri: judulnya mirip caption-nya, atau tanggalnya cocok.
-            d.contents.iter().enumerate().filter(|(_, c)| c.stage == LIVE && c.account == Some(s.account) && c.ig_id.is_empty() && c.tt_id.is_empty())
+            d.contents.iter().enumerate().filter(|(_, c)| c.stage == LIVE && c.account == Some(s.account) && c.ids().next().is_none())
                 .filter_map(|(k, c)| { let g = (c.posted? - day).num_days().abs(); let cap = g <= 14 && alike(&c.title, &i.t); (cap || g <= 1).then_some((!cap, g, c.id, k)) }).min().map(|x| x.3)
         });
         let k = at.unwrap_or_else(|| { let id = d.id(); d.contents.push(Content { id, title: if title.is_empty() { NO_TITLE.into() } else { title.clone() }, account: Some(s.account), stage: LIVE, posted: Some(day), ..Default::default() }); d.contents.len() - 1 });
         let c = &mut d.contents[k];
         if c.title == NO_TITLE && !title.is_empty() { c.title = title; }
-        let (key, cap, val, re) = if ig { (&mut c.ig_id, &mut c.ig_cap, &mut c.ig, &mut c.ig_react) } else { (&mut c.tt_id, &mut c.tt_cap, &mut c.tt, &mut c.tt_react) };
+        if s.site == Site::Yt { c.yt_day = Some(day); }
+        let (key, cap, val, re) = match s.site { Site::Ig => (&mut c.ig_id, &mut c.ig_cap, &mut c.ig, &mut c.ig_react), Site::Tt => (&mut c.tt_id, &mut c.tt_cap, &mut c.tt, &mut c.tt_react), Site::Yt => (&mut c.yt_id, &mut c.yt_cap, &mut c.yt, &mut c.yt_react) };
         if let Some(x) = i.r.and_then(|(l, k)| sane(crate::report::count(&l)?, crate::report::count(&k)?, n)) { *re = Some(x); }
         *key = i.id;
         if !i.t.is_empty() { *cap = i.t.chars().take(200).collect(); }
@@ -158,12 +187,13 @@ impl App {
         if let Ok(Rows { rows }) = serde_json::from_str(msg) { self.got_rows(id, rows); return true; }
         let Ok(m) = serde_json::from_str::<Msg>(msg) else { return false };
         let Some(s) = get(&self.d.socials, Some(id)).cloned() else { return true };
-        let site = if s.site == Site::Ig { "ig" } else { "tt" };
+        let site = match s.site { Site::Ig => "ig", Site::Tt => "tt", Site::Yt => "yt" };
         // Profil orang lain yang sedang dilihat tidak ikut dicatat.
-        if m.views.site != site || plain(&s.user).is_empty() || plain(&m.views.user) != plain(&s.user) { return true; }
+        // YouTube Studio hanya berisi video dari channel yang sedang login.
+        if m.views.site != site || s.site != Site::Yt && (plain(&s.user).is_empty() || plain(&m.views.user) != plain(&s.user)) { return true; }
         let now = self.now();
         // Yang disematkan selalu di atas, jadi patokannya video terakhir di daftar.
-        let oldest = m.views.items.last().and_then(|i| aired(s.site, &i.id)).map(|t| t.date());
+        let oldest = m.views.items.last().and_then(|i| when(s.site, i)).map(|t| t.date());
         let liked: Vec<String> = m.views.items.iter().filter(|i| i.r.is_some()).map(|i| i.id.clone()).collect();
         let (new, upd) = merge(&mut self.d, &s, m.views.items, now);
         self.d.views_at = Some(now);
@@ -193,24 +223,24 @@ impl App {
     /// Yang masih perlu dilengkapi di rentang ini: caption Reels, atau suka dan komentar TikTok.
     fn lack(&self) -> Vec<Id> {
         let Some(p) = &self.pull else { return vec![] };
-        let Some(s) = get(&self.d.socials, Some(p.ids[p.k])) else { return vec![] };
+        let Some(s) = get(&self.d.socials, Some(p.ids[p.k])).filter(|s| s.site != Site::Yt) else { return vec![] };
         self.d.contents.iter().filter(|c| c.account == Some(s.account) && c.posted.is_some_and(|x| x >= p.from))
             .filter(|c| if s.site == Site::Ig { !c.ig_id.is_empty() && c.ig_cap.is_empty() } else { !c.tt_id.is_empty() && !p.liked.contains(&c.tt_id) }).map(|c| c.id).collect()
     }
     pub fn pull_start(&mut self) {
         let ids: Vec<Id> = self.d.socials.iter().filter(|s| s.opened && self.acc.is_none_or(|a| a == s.account)).map(|s| s.id).collect();
-        if ids.is_empty() { self.warn = Some("Belum ada akun yang login. Buka halaman Akun, lalu masuk ke Instagram atau TikTok dulu.".into()); return; }
+        if ids.is_empty() { self.warn = Some("Belum ada akun yang login. Buka halaman Akun, lalu masuk dulu ke Instagram, TikTok, atau YouTube.".into()); return; }
         let had = ids.iter().copied().filter(|i| web::has(*i)).collect();
-        self.pull = Some(Pull { ids, k: 0, since: Instant::now(), got: None, moved: Instant::now(), oldest: None, from: self.rspan.range(self.rday).0, day: self.rday, new: 0, upd: 0, fail: vec![], why: String::new(), caps: false, liked: vec![], mute: vec![], had, was: self.d.clone() });
+        self.pull = Some(Pull { ids, k: 0, since: Instant::now(), got: None, moved: Instant::now(), oldest: None, from: self.rspan.range(self.rday).0, day: self.rday, new: 0, upd: 0, fail: vec![], why: String::new(), caps: false, first: false, liked: vec![], mute: vec![], had, was: self.d.clone() });
         self.pull_open();
     }
     fn pull_open(&mut self) {
         let Some(p) = &mut self.pull else { return };
         (p.since, p.got, p.moved, p.oldest) = (Instant::now(), None, Instant::now(), None);
-        (p.caps, _) = (false, p.why.clear());
+        (p.caps, p.first, _) = (false, false, p.why.clear());
         let Some(s) = get(&self.d.socials, Some(p.ids[p.k])).cloned() else { return };
         let u: String = plain(&s.user).chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
-        let url = match (s.site, u.is_empty()) { (Site::Ig, false) => format!("https://www.instagram.com/{u}/reels/"), (Site::Tt, false) => format!("https://www.tiktok.com/@{u}"), (Site::Ig, _) => "https://www.instagram.com/".into(), _ => "https://www.tiktok.com/".into() };
+        let url = match (s.site, u.is_empty()) { (Site::Yt, _) => crate::social::studio("videos/short"), (Site::Ig, false) => format!("https://www.instagram.com/{u}/reels/"), (Site::Tt, false) => format!("https://www.tiktok.com/@{u}"), (Site::Ig, _) => "https://www.instagram.com/".into(), _ => "https://www.tiktok.com/".into() };
         web::open(s.id, &s.profile, &url, true);
         if self.page != Page::Web { self.go(Page::Web); }
         self.web = Some(s.id);
@@ -221,6 +251,16 @@ impl App {
         if self.page != Page::Web || self.web != Some(p.ids[p.k]) { return self.pull_end(ctx, false); }
         ctx.request_repaint_after(Duration::from_millis(500));
         let secs = Duration::from_secs;
+        let yt = get(&self.d.socials, self.web).is_some_and(|s| s.site == Site::Yt);
+        if yt {
+            // Dua tab: Shorts lalu Video. Yang kosong cukup ditunggu sebentar sesudah halamannya tampil.
+            let past = p.oldest.is_some_and(|d| d < p.from);
+            let over = match p.got { Some(t) => t.elapsed() > secs(if past { 2 } else { 9 }), None => p.since.elapsed() > secs(if !p.why.is_empty() { 20 } else if p.caps { 40 } else { 75 }) } || p.since.elapsed() > secs(240);
+            if !over { if p.got.is_some_and(|t| t.elapsed() > secs(1)) && !past && p.moved.elapsed() > secs(3) { p.moved = Instant::now(); web::exec(p.ids[p.k], include_str!("gulir.js")); } return; }
+            if !p.caps { p.first = p.got.is_some(); return self.pull_caps(); }
+            let read = p.first || p.got.is_some();
+            return self.pull_next(ctx, read);
+        }
         if p.caps {
             let past = p.oldest.is_some_and(|d| d < p.from);
             let over = past || match p.got { None => p.since.elapsed() > secs(45), Some(t) => t.elapsed() > secs(12) } || p.since.elapsed() > secs(180);
@@ -253,18 +293,17 @@ impl App {
         let Some(p) = &mut self.pull else { return };
         (p.caps, p.since, p.got, p.moved, p.oldest) = (true, Instant::now(), None, Instant::now(), None);
         let Some(s) = get(&self.d.socials, Some(p.ids[p.k])) else { return };
-        let url = if s.site == Site::Ig { format!("https://www.instagram.com/{}/", plain(&s.user)) } else { "https://www.tiktok.com/tiktokstudio/content".into() };
+        let url = match s.site { Site::Ig => format!("https://www.instagram.com/{}/", plain(&s.user)), Site::Tt => "https://www.tiktok.com/tiktokstudio/content".into(), Site::Yt => { p.why.clear(); crate::social::studio("videos/upload") } };
         web::open(s.id, &s.profile, &url, true);
     }
     fn pull_next(&mut self, ctx: &egui::Context, read: bool) {
         let Some(p) = &mut self.pull else { return };
         if let Some(s) = get(&self.d.socials, Some(p.ids[p.k])).filter(|_| read) {
-            let ig = s.site == Site::Ig;
-            let mut mine = self.d.contents.iter().filter(|c| c.account == Some(s.account) && c.posted.is_some_and(|x| x >= p.from) && !(if ig { &c.ig_id } else { &c.tt_id }).is_empty()).peekable();
-            if mine.peek().is_some() && mine.all(|c| (if ig { c.ig_react } else { c.tt_react }).is_none()) { p.mute.push(format!("{} @{}{}", site_name(s.site), plain(&s.user), if p.why.is_empty() { String::new() } else { format!(" ({})", p.why) })); }
+            let mut mine = self.d.contents.iter().filter(|c| c.account == Some(s.account) && c.posted.is_some_and(|x| x >= p.from) && !c.id_of(s.site).is_empty()).peekable();
+            if mine.peek().is_some() && mine.all(|c| c.react_of(s.site).is_none()) { p.mute.push(format!("{} @{}{}", site_name(s.site), acc_name(&plain(&s.user)), if p.why.is_empty() { String::new() } else { format!(" ({})", p.why) })); }
         }
         if !read {
-            if let Some(s) = get(&self.d.socials, Some(p.ids[p.k])) { let why = if p.why.is_empty() { "halamannya belum terbuka".into() } else { p.why.clone() }; p.fail.push(format!("{} {} ({why})", site_name(s.site), if s.user.is_empty() { get(&self.d.accounts, Some(s.account)).map_or(String::new(), |a| a.name.clone()) } else { format!("@{}", s.user.trim_start_matches('@')) })); }
+            if let Some(s) = get(&self.d.socials, Some(p.ids[p.k])) { let why = if p.why.is_empty() { "halamannya belum terbuka".into() } else { p.why.clone() }; p.fail.push(format!("{} {} ({why})", site_name(s.site), if s.user.is_empty() { get(&self.d.accounts, Some(s.account)).map_or(String::new(), |a| acc_name(&a.name)) } else { format!("@{}", acc_name(s.user.trim_start_matches('@'))) })); }
         }
         p.k += 1;
         if p.k < p.ids.len() { return self.pull_open(); }
@@ -287,7 +326,7 @@ impl App {
     /// Keterangan di atas halaman web selama pengambilan berjalan.
     pub fn pull_bar(&mut self, ui: &mut Ui) {
         let Some(p) = &self.pull else { return };
-        let t = format!("{}, akun {} dari {}", match p.oldest { _ if p.caps => if get(&self.d.socials, Some(p.ids[p.k])).is_some_and(|s| s.site == Site::Tt) { "Membaca like dan komentar" } else { "Mencocokkan caption" }.into(), Some(d) => format!("Sudah sampai {}", mid(d, self.today)), _ => "Menunggu halamannya terbuka".into() }, p.k + 1, p.ids.len());
+        let t = format!("{}, akun {} dari {}", match p.oldest { _ if p.caps => match get(&self.d.socials, Some(p.ids[p.k])).map(|s| s.site) { Some(Site::Tt) => "Membaca like dan komentar", Some(Site::Yt) => "Membaca tab Video", _ => "Mencocokkan caption" }.into(), Some(d) => format!("Sudah sampai {}", mid(d, self.today)), _ => "Menunggu halamannya terbuka".into() }, p.k + 1, p.ids.len());
         let (mut skip, mut stop) = (false, false);
         egui::Frame::new().fill(pick()).corner_radius(12).inner_margin(Margin::symmetric(14, 5)).show(ui, |ui| ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -314,7 +353,7 @@ mod tests {
     fn view_masuk_laporan() {
         let day = |d, h| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, 0, 0).unwrap();
         let now = day(28, 20);
-        let it = |id: String, n: &str, t: &str| Item { id, n: n.into(), t: t.into(), r: None };
+        let it = |id: String, n: &str, t: &str| Item { id, n: n.into(), t: t.into(), d: None, r: None };
         assert_eq!(aired(Site::Tt, &tt(day(20, 9), 7)), Some(day(20, 9)));
         assert_eq!(aired(Site::Ig, &ig(day(20, 9), 7)), Some(day(20, 9)));
         let mut d = Data::default();
@@ -343,7 +382,7 @@ mod tests {
         assert!(!alike("🔥", "🔥") && !alike("", ""));
         let at = |d, h| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, 0, 0).unwrap();
         let now = at(28, 20);
-        let it = |id: String, n: &str, t: &str| Item { id, n: n.into(), t: t.into(), r: None };
+        let it = |id: String, n: &str, t: &str| Item { id, n: n.into(), t: t.into(), d: None, r: None };
         let a = Social { id: 1, account: 5, site: Site::Ig, ..Default::default() };
         let b = Social { id: 2, account: 5, site: Site::Tt, ..Default::default() };
         let mut d = Data { next: 100, ..Default::default() };
@@ -365,6 +404,29 @@ mod tests {
         let was = serde_json::to_string(&d.contents).unwrap();
         assert_eq!((d.contents.len(), pair(&mut d, 5)), (4, 0));
         assert_eq!(serde_json::to_string(&d.contents).unwrap(), was);
+    }
+    #[test]
+    fn youtube_dari_studio() {
+        let at = |d, h| chrono::NaiveDate::from_ymd_opt(2026, 12, d).unwrap().and_hms_opt(h, 0, 0).unwrap();
+        let now = at(28, 20);
+        let y = |id: &str, n: &str, t: &str, d: u32| Item { id: id.into(), n: n.into(), t: t.into(), d: chrono::NaiveDate::from_ymd_opt(2026, 12, d), r: Some(("120".into(), "8".into())) };
+        let of = |site| Social { id: 1, account: 5, site, ..Default::default() };
+        let mut d = Data { next: 100, ..Default::default() };
+        let (i1, i2) = (ig(at(20, 8), 1), ig(at(22, 8), 2));
+        merge(&mut d, &of(Site::Ig), vec![Item { id: i1.clone(), n: "10".into(), t: "Tips pilih cube pertama buat pemula #rubik".into(), d: None, r: None }, Item { id: i2, n: "20".into(), t: "".into(), d: None, r: None }], now);
+        // Judul sama menyatu walau beda hari; tanggal sama saja tidak cukup.
+        assert_eq!(merge(&mut d, &of(Site::Yt), vec![y("abcdefghij1", "1.204", "Tips pilih cube pertama buat pemula #shorts", 23), y("abcdefghij2", "300", "Video lain sama sekali", 22)], now).0, 1);
+        assert_eq!(d.contents.len(), 3);
+        let c = d.contents.iter().find(|c| c.ig_id == i1).unwrap();
+        assert_eq!((c.views(), c.yt_id.as_str(), c.yt_react, c.posted), (1214, "abcdefghij1", Some((120, 8)), Some(at(20, 0).date())));
+        // TikTok yang datang belakangan menyatu tanpa menghilangkan YouTube-nya.
+        merge(&mut d, &of(Site::Tt), vec![Item { id: tt(at(20, 9), 1), n: "50".into(), t: "Tips pilih cube pertama buat pemula".into(), d: None, r: None }], now);
+        let c = d.contents.iter().find(|c| c.ig_id == i1).unwrap();
+        assert_eq!((d.contents.len(), c.views(), c.ids().count()), (3, 1264, 3));
+        // Diambil lagi: angkanya saja yang berubah; yang dihapus tidak kembali; tanpa tanggal dilewati.
+        d.gone.push("abcdefghij2".into()); d.contents.retain(|c| c.yt_id != "abcdefghij2");
+        assert_eq!(merge(&mut d, &of(Site::Yt), vec![y("abcdefghij1", "1.300", "Tips pilih cube pertama buat pemula #shorts", 23), y("abcdefghij2", "1", "x", 22), Item { d: None, ..y("abcdefghij3", "5", "z", 1) }], now), (0, 1));
+        assert_eq!(d.contents.len(), 2);
     }
     #[test]
     fn suka_dan_komentar() {

@@ -49,13 +49,19 @@ pub struct Wait { pub id: Id, pub who: String, pub what: String, pub due: Option
 
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Content { pub id: Id, pub title: String, pub hook: String, pub script: String, pub account: Option<Id>, pub stage: usize, pub due: Option<NaiveDate>, pub posted: Option<NaiveDate>, /** View di Instagram dan TikTok; None = belum diisi */ #[serde(skip_serializing_if = "Option::is_none")] pub ig: Option<u64>, #[serde(skip_serializing_if = "Option::is_none")] pub tt: Option<u64>, /** Nomor videonya di tiap situs, untuk memperbarui view */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_id: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_id: String, /** Caption di tiap situs, untuk mencari pasangannya */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_cap: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_cap: String, /** (suka, komentar) di tiap situs */ pub ig_react: Option<(u64, u64)>, pub tt_react: Option<(u64, u64)> }
+pub struct Content { pub id: Id, pub title: String, pub hook: String, pub script: String, pub account: Option<Id>, pub stage: usize, pub due: Option<NaiveDate>, pub posted: Option<NaiveDate>, /** View di Instagram dan TikTok; None = belum diisi */ #[serde(skip_serializing_if = "Option::is_none")] pub ig: Option<u64>, #[serde(skip_serializing_if = "Option::is_none")] pub tt: Option<u64>, /** Nomor videonya di tiap situs, untuk memperbarui view */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_id: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_id: String, /** Caption di tiap situs, untuk mencari pasangannya */ #[serde(skip_serializing_if = "String::is_empty")] pub ig_cap: String, #[serde(skip_serializing_if = "String::is_empty")] pub tt_cap: String, /** (suka, komentar) di tiap situs */ pub ig_react: Option<(u64, u64)>, pub tt_react: Option<(u64, u64)>, /** YouTube. Nomor videonya tidak memuat tanggal, jadi tanggalnya dicatat sendiri */ #[serde(skip_serializing_if = "Option::is_none")] pub yt: Option<u64>, #[serde(skip_serializing_if = "String::is_empty")] pub yt_id: String, #[serde(skip_serializing_if = "String::is_empty")] pub yt_cap: String, #[serde(skip_serializing_if = "Option::is_none")] pub yt_react: Option<(u64, u64)>, #[serde(skip_serializing_if = "Option::is_none")] pub yt_day: Option<NaiveDate> }
 impl Content {
-    pub fn views(&self) -> u64 { self.ig.unwrap_or(0) + self.tt.unwrap_or(0) }
-    pub fn seen(&self) -> bool { self.ig.is_some() || self.tt.is_some() }
+    pub fn views(&self) -> u64 { self.ig.unwrap_or(0) + self.tt.unwrap_or(0) + self.yt.unwrap_or(0) }
+    pub fn seen(&self) -> bool { self.ig.is_some() || self.tt.is_some() || self.yt.is_some() }
+    pub fn view_of(&mut self, s: Site) -> &mut Option<u64> { match s { Site::Ig => &mut self.ig, Site::Tt => &mut self.tt, Site::Yt => &mut self.yt } }
+    pub fn view_on(&self, s: Site) -> Option<u64> { match s { Site::Ig => self.ig, Site::Tt => self.tt, Site::Yt => self.yt } }
+    pub fn id_of(&self, s: Site) -> &str { match s { Site::Ig => &self.ig_id, Site::Tt => &self.tt_id, Site::Yt => &self.yt_id } }
+    pub fn react_of(&self, s: Site) -> Option<(u64, u64)> { match s { Site::Ig => self.ig_react, Site::Tt => self.tt_react, Site::Yt => self.yt_react } }
+    /// Nomor video di semua situs.
+    pub fn ids(&self) -> impl Iterator<Item = &String> { [&self.ig_id, &self.tt_id, &self.yt_id].into_iter().filter(|x| !x.is_empty()) }
     /// (suka, komentar, view) dari situs yang suka dan komentarnya diketahui.
     pub fn react(&self) -> Option<(u64, u64, u64)> {
-        [(self.ig_react, self.ig), (self.tt_react, self.tt)].into_iter().filter_map(|(r, v)| r.map(|(l, c)| (l, c, v.unwrap_or(0)))).reduce(|a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
+        [(self.ig_react, self.ig), (self.tt_react, self.tt), (self.yt_react, self.yt)].into_iter().filter_map(|(r, v)| r.map(|(l, c)| (l, c, v.unwrap_or(0)))).reduce(|a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2))
     }
 }
 
@@ -91,9 +97,10 @@ pub struct Run { pub tag: Id, pub begun: Option<NaiveDateTime>, pub since: Optio
 pub struct Memo { pub id: Id, pub project: Id, pub title: String, pub text: String, pub at: Option<NaiveDate> }
 
 #[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub enum Site { #[default] Ig, Tt }
+pub enum Site { #[default] Ig, Tt, Yt }
+pub const SITES: [Site; 3] = [Site::Ig, Site::Tt, Site::Yt];
 
-/// Satu akun IG atau TikTok milik sebuah `Tag` di `accounts`.
+/// Satu akun IG, TikTok, atau YouTube milik sebuah `Tag` di `accounts`.
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Social { pub id: Id, pub account: Id, pub site: Site, pub user: String, /** Nama folder profil browsernya */ pub profile: String, pub opened: bool }
@@ -128,7 +135,11 @@ pub struct Data {
     pub remind: Vec<u32>,
     /// 0 = terang, 1 = gelap, 2 = ikut Windows
     pub theme: u8,
+    /// Bentuk datanya, lihat `FORM`
+    pub form: u32,
 }
+/// Dinaikkan tiap kali bentuk data berubah sampai versi sebelumnya tidak bisa membacanya.
+pub const FORM: u32 = 2;
 
 pub trait HasId { fn id(&self) -> Id; }
 macro_rules! has_id { ($($t:ty),*) => { $(impl HasId for $t { fn id(&self) -> Id { self.id } })* } }
@@ -318,7 +329,28 @@ pub fn dir() -> PathBuf {
     if let Some(p) = std::env::var_os("KERJAIN_DATA") { return p.into(); }
     match std::env::var_os("APPDATA") { Some(p) => PathBuf::from(p).join("Kerjain"), None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".kerjain") }
 }
-fn file() -> PathBuf { dir().join("data.json") }
+fn file() -> PathBuf { dir().join("kerjain.json") }
+/// Tempat data sampai 0.18.0. Versi lama mengira data baru rusak lalu menggantinya dengan cadangan,
+/// jadi sekarang di sini ada folder kosong: versi lama gagal membukanya dan tidak menyimpan apa pun.
+fn old_file() -> PathBuf { dir().join("data.json") }
+fn stamp() -> String { chrono::Local::now().format("%Y%m%d-%H%M%S").to_string() }
+fn guard() {
+    let p = old_file();
+    if p.is_file() && std::fs::rename(&p, dir().join(format!("data-lama-{}.json", stamp()))).is_err() { return; }
+    let _ = std::fs::create_dir_all(p);
+}
+/// Data dari versi sebelumnya, dipindah sekali. true = diambil dari berkas yang salah dikira rusak oleh versi lama.
+fn adopt() -> Option<(Data, bool)> {
+    let raw = std::fs::read(old_file()).ok()?;
+    let now = read(&old_file());
+    if now.as_ref().is_some_and(|d| d.flat) { return now.map(|d| (d, false)); }
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir()).ok()?.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("data-rusak-"))).collect();
+    v.sort();
+    match v.iter().rev().find_map(|p| read(p)).filter(|d| d.flat) {
+        Some(d) => Some((d, true)),
+        None => { if now.is_none() { let _ = std::fs::write(file(), raw); } now.map(|d| (d, false)) }
+    }
+}
 pub fn backup_dir() -> PathBuf { dir().join("cadangan") }
 
 /// Cadangan yang ada, terbaru dulu.
@@ -327,7 +359,8 @@ pub fn backups() -> Vec<PathBuf> {
     v.sort_by_key(|p| std::cmp::Reverse(p.file_stem().map(|n| n.to_owned())));
     v
 }
-pub fn read(p: &std::path::Path) -> Option<Data> { serde_json::from_slice(&std::fs::read(p).ok()?).ok() }
+pub fn read(p: &std::path::Path) -> Option<Data> { decode(&std::fs::read(p).ok()?) }
+fn decode(b: &[u8]) -> Option<Data> { serde_json::from_slice::<Data>(b).ok().filter(|d| d.form <= FORM).map(|d| Data { form: FORM, ..d }) }
 
 pub struct Loaded { pub data: Data, pub note: Option<String>, pub can_save: bool }
 /// Versi pertama bernama Garapin; datanya disalin sekali, yang lama dibiarkan.
@@ -339,7 +372,17 @@ fn move_old(old: &std::path::Path) {
 }
 pub fn load() -> Loaded {
     if let Some(p) = std::env::var_os("APPDATA").filter(|_| std::env::var_os("KERJAIN_DATA").is_none()) { move_old(&PathBuf::from(p).join("Garapin")); }
-    let ok = |data, note| Loaded { data, note, can_save: true };
+    let ok = |data: Data, note| Loaded { data: Data { form: FORM, ..data }, note, can_save: true };
+    if !file().exists() {
+        if let Some((d, back)) = adopt() {
+            // Yang lama baru disingkirkan sesudah yang baru benar-benar tertulis.
+            if let Err(e) = save(&d) { return Loaded { data: d, note: Some(e), can_save: false }; }
+            guard();
+            return ok(d, back.then(|| "Data yang tadi hilang sudah dikembalikan.".into()));
+        }
+    }
+    if !file().exists() && old_file().is_file() { return Loaded { data: Data::first(), note: Some("Data tidak bisa dibuka, jadi perubahan tidak akan disimpan. Tutup lalu buka lagi.".into()), can_save: false }; }
+    guard();
     match std::fs::read(file()) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match backups().iter().find_map(|p| read(p)) {
             Some(d) => ok(d, Some("Data utama hilang, jadi dipakai cadangan terakhir.".into())),
@@ -347,10 +390,12 @@ pub fn load() -> Loaded {
         },
         // Jangan sampai data yang cuma sedang terkunci tertimpa data kosong.
         Err(e) => Loaded { data: Data::first(), note: Some(format!("Data tidak bisa dibuka, jadi perubahan tidak akan disimpan. Tutup lalu buka lagi. ({e})")), can_save: false },
-        Ok(b) => match serde_json::from_slice(&b) {
-            Ok(d) => ok(d, None),
-            Err(_) => {
-                let aside = dir().join(format!("data-rusak-{}.json", chrono::Local::now().format("%Y%m%d-%H%M%S")));
+        Ok(b) => match decode(&b) {
+            Some(d) => ok(d, None),
+            // Tulisannya utuh, cuma tidak dikenal: dari Kerjain yang lebih baru. Jangan disentuh.
+            None if serde_json::from_slice::<serde_json::Value>(&b).is_ok_and(|v| v.is_object()) => Loaded { data: Data::first(), note: Some("Datamu aman, tapi dibuat oleh Kerjain yang lebih baru dari ini. Buka Kerjain versi terbaru. Perubahan di sini tidak disimpan.".into()), can_save: false },
+            None => {
+                let aside = dir().join(format!("data-rusak-{}.json", stamp()));
                 if std::fs::rename(file(), &aside).is_err() { return Loaded { data: Data::first(), note: Some("Data tidak terbaca, jadi perubahan tidak akan disimpan.".into()), can_save: false }; }
                 match backups().iter().find_map(|p| read(p)) {
                     Some(d) => ok(d, Some("Data rusak, jadi dipakai cadangan terakhir. Berkas lamanya tetap disimpan.".into())),
@@ -490,10 +535,10 @@ mod tests {
         o.inbox.push(Note { id: 50, text: "dari versi lama".into(), at: None });
         std::fs::write(old.join("data.json"), serde_json::to_vec(&o).unwrap()).unwrap();
         move_old(&old);
-        assert_eq!(load().data, o);
+        assert_eq!(load().data, Data { form: FORM, ..o.clone() });
         std::fs::write(old.join("data.json"), b"{}").unwrap();
         move_old(&old);
-        assert_eq!(load().data, o);
+        assert_eq!(load().data, Data { form: FORM, ..o.clone() });
         std::fs::remove_dir_all(&old).unwrap();
         let mut x = load().data;
         save(&x).unwrap();
@@ -506,6 +551,25 @@ mod tests {
         assert!(l.note.is_some() && l.can_save);
         assert_eq!(l.data, x);
         assert!(std::fs::read_dir(&p).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("data-rusak")));
+        // Kerjain yang lebih baru sudah mengubah bentuknya: berkasnya tidak disentuh.
+        let v = format!(r#"{{"form":{},"tasks":"baru"}}"#, FORM + 1);
+        std::fs::write(file(), &v).unwrap();
+        assert!(!load().can_save && std::fs::read_to_string(file()).unwrap() == v);
+        std::fs::remove_dir_all(&p).unwrap();
+        // Versi lama mengira data baru rusak, lalu menulis cadangan lama ke data.json.
+        std::fs::create_dir_all(&p).unwrap();
+        x.flat = true;
+        std::fs::write(p.join("data-rusak-20261228-231610.json"), serde_json::to_vec(&x).unwrap()).unwrap();
+        std::fs::write(old_file(), b"{\"next\":24}").unwrap();
+        let l = load();
+        assert!(l.data == x && l.note.is_some() && l.can_save);
+        assert!(old_file().is_dir() && load().data == x && load().note.is_none());
+        std::fs::remove_dir_all(&p).unwrap();
+        // Pindahan biasa.
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(old_file(), serde_json::to_vec(&x).unwrap()).unwrap();
+        let l = load();
+        assert!(l.data == x && l.note.is_none() && file().is_file() && old_file().is_dir());
         std::fs::remove_dir_all(&p).unwrap();
     }
 }

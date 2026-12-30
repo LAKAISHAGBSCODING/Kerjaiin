@@ -57,7 +57,7 @@ impl App {
         let mut l = load();
         l.data.join();
         l.data.flatten(chrono::Local::now().date_naive());
-        if l.can_save { crate::sync::start(l.note.is_none()); }
+        if l.can_save { crate::sync::start(l.note.is_none(), &l.data); }
         // Bersihkan login milik akun yang sudah dilepas. Dilewati kalau datanya sedang bermasalah.
         if l.can_save && l.note.is_none() { win::clean_profiles(&l.data.socials.iter().map(|s| s.profile.clone()).collect::<Vec<_>>()); crate::foto::clean(&l.data.socials.iter().map(|s| s.profile.clone()).chain(l.data.accounts.iter().map(|a| a.photo.clone())).collect::<Vec<_>>()); }
         let _ = win::SHARED.set(Arc::new(Mutex::new(l.data.clone())));

@@ -1,4 +1,4 @@
-//! Akun IG & TikTok dan jadwal posting. Tiap akun punya profil browser sendiri, jadi loginnya tidak tercampur
+//! Akun IG, TikTok, YouTube, dan jadwal posting. Tiap akun punya profil browser sendiri, jadi loginnya tidak tercampur
 //! dan Kerjain tidak pernah melihat kata sandinya.
 
 use crate::{data::*, edit::Edit, kit::*, pages::{scroll, tag_act, Act}, ui::{App, Page}, web, win};
@@ -7,12 +7,12 @@ use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, Timelike};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Go { Home, Comments, Upload, Messages }
 
-pub fn site_icon(s: Site) -> &'static str { match s { Site::Ig => fi::INSTAGRAM_LOGO, Site::Tt => fi::TIKTOK_LOGO } }
-pub fn site_color(s: Site) -> Color32 { match s { Site::Ig => Color32::from_rgb(214, 41, 118), Site::Tt => ink() } }
-pub fn site_name(s: Site) -> &'static str { match s { Site::Ig => "Instagram", Site::Tt => "TikTok" } }
+pub fn site_icon(s: Site) -> &'static str { match s { Site::Ig => fi::INSTAGRAM_LOGO, Site::Tt => fi::TIKTOK_LOGO, Site::Yt => fi::YOUTUBE_LOGO } }
+pub fn site_color(s: Site) -> Color32 { match s { Site::Ig => Color32::from_rgb(214, 41, 118), Site::Tt => ink(), Site::Yt => Color32::from_rgb(255, 30, 40) } }
+pub fn site_name(s: Site) -> &'static str { match s { Site::Ig => "Instagram", Site::Tt => "TikTok", Site::Yt => "YouTube" } }
 
 pub fn link(s: &Social, go: Go) -> String {
-    let user: String = s.user.trim().trim_start_matches('@').chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_').collect();
+    let user: String = s.user.trim().trim_start_matches('@').chars().filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c)).collect();
     match (s.site, go) {
         (Site::Ig, Go::Messages) => "https://www.instagram.com/direct/inbox/".into(),
         // Instagram web tidak punya halaman semua komentar; profil sendiri yang paling dekat.
@@ -22,8 +22,13 @@ pub fn link(s: &Social, go: Go) -> String {
         (Site::Tt, Go::Comments) => "https://www.tiktok.com/tiktokstudio/comment".into(),
         (Site::Tt, Go::Messages) => "https://www.tiktok.com/messages".into(),
         (Site::Tt, Go::Home) => "https://www.tiktok.com/".into(),
+        // Alamat YouTube Studio memuat nomor channel; `youtube.js` yang melanjutkannya ke halaman yang dituju.
+        (Site::Yt, Go::Comments) => studio("comments/inbox"),
+        (Site::Yt, Go::Upload) => "https://www.youtube.com/upload".into(),
+        (Site::Yt, _) => "https://www.youtube.com/".into(),
     }
 }
+pub fn studio(to: &str) -> String { format!("https://studio.youtube.com/#kerjain={to}") }
 pub fn clock(t: NaiveDateTime) -> String { format!("{:02}.{:02}", t.hour(), t.minute()) }
 
 impl App {
@@ -53,6 +58,7 @@ impl App {
             ui.label(bold(self.social_name(&s)).size(15.5));
             ui.add_space(8.0);
             for (t, g) in [("Beranda", None), ("Komentar", Some(Go::Comments)), ("Pesan", Some(Go::Messages)), ("Upload", Some(Go::Upload))] {
+                if s.site == Site::Yt && g == Some(Go::Messages) { continue; }
                 if ui.add(Button::new(RichText::new(t).size(13.5)).corner_radius(17)).clicked() { go = Some(g.unwrap_or(Go::Home)); }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if ui.add(quiet(&format!("{}  Jendela terpisah", ic::ARROW_SQUARE_OUT), muted())).clicked() { outside = true; });
@@ -138,14 +144,14 @@ impl App {
         if s.user.trim().is_empty() && !user.is_empty() { s.user = user; }
         if let Some(b) = photo { self.photos.put(&s.profile, &b); }
     }
-    /// Foto sebuah akun: pilihan sendiri, lalu IG, lalu TikTok.
+    /// Foto sebuah akun: pilihan sendiri, lalu IG, TikTok, dan YouTube.
     fn account_photo(&mut self, ui: &Ui, r: Rect, a: &Tag) -> bool {
         let find = |site| self.d.socials.iter().find(|s| s.account == a.id && s.site == site).map_or("", |s| &s.profile);
-        self.photos.paint(ui, r, &[&a.photo, find(Site::Ig), find(Site::Tt)])
+        self.photos.paint(ui, r, &[&a.photo, find(Site::Ig), find(Site::Tt), find(Site::Yt)])
     }
     fn social_name(&self, s: &Social) -> String {
-        let n = get(&self.d.accounts, Some(s.account)).map_or("Akun".into(), |a| label(&self.d.accounts, a.id, "Akun", &a.name));
-        if is_samar() || s.user.trim().is_empty() { n } else { format!("@{}", s.user.trim().trim_start_matches('@')) }
+        let n = get(&self.d.accounts, Some(s.account)).map_or("Akun".into(), |a| acc_name(&a.name));
+        if samar_on() || s.user.trim().is_empty() { n } else { format!("@{}", s.user.trim().trim_start_matches('@')) }
     }
 
     /// Ganti akun dari menu kiri: satu klik, dari halaman mana pun.
@@ -158,12 +164,12 @@ impl App {
             let here = self.page == Page::Web && get(&self.d.socials, self.web).is_some_and(|s| s.account == a.id);
             if here { ui.painter().rect_filled(r, 10.0, pick()); }
             if !self.account_photo(ui, Rect::from_center_size(pos2(r.left() + 17.0, r.center().y), vec2(22.0, 22.0)), &a) { ui.painter().circle_filled(pos2(r.left() + 17.0, r.center().y), 5.0, rgb(a.color)); }
-            line_text(ui.painter(), pos2(r.left() + 35.0, r.center().y), &label(&self.d.accounts, a.id, "Akun", &a.name), reg(14.0), ink(), r.width() - 35.0 - if self.d.socials.iter().any(|s| s.account == a.id) { 70.0 } else { 54.0 }, false);
+            line_text(ui.painter(), pos2(r.left() + 35.0, r.center().y), &acc_name(&a.name), reg(14.0), ink(), r.width() - 35.0 - match SITES.iter().filter(|x| self.d.socials.iter().any(|s| s.account == a.id && s.site == **x)).count() { 0 => 54.0, n => 8.0 + n as f32 * 28.0 }, false);
             let mut any = false;
-            for (k, site) in [Site::Tt, Site::Ig].into_iter().enumerate() {
+            for (k, site) in SITES.into_iter().rev().filter(|x| self.d.socials.iter().any(|s| s.account == a.id && s.site == *x)).enumerate() {
                 let Some(s) = self.d.socials.iter().find(|s| s.account == a.id && s.site == site) else { continue };
                 any = true;
-                let b = Rect::from_center_size(pos2(r.right() - 18.0 - k as f32 * 32.0, r.center().y), vec2(28.0, 28.0));
+                let b = Rect::from_center_size(pos2(r.right() - 18.0 - k as f32 * 28.0, r.center().y), vec2(26.0, 28.0));
                 let q = ui.interact(b, ui.id().with(("ganti", s.id)), Sense::click());
                 if q.hovered() || (here && self.web == Some(s.id)) { ui.painter().rect_filled(b, 8.0, surface()); }
                 ui.painter().text(b.center(), Align2::CENTER_CENTER, site_icon(site), full(18.0), site_color(site));
@@ -179,7 +185,7 @@ impl App {
     pub fn accounts_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if self.header(ui, "Akun", "Masuk sekali per akun. Setelah itu tinggal klik untuk pindah.", Some("Akun baru")) { acts.push(Act::New(Edit::Account(Tag { color: BLUE, ..Default::default() }))); }
         scroll("akun").show(ui, |ui| {
-            if self.d.accounts.is_empty() { empty(ui, fi::USER_CIRCLE, "Belum ada akun", "Tambahkan nama akunnya dulu, lalu masuk ke IG atau TikTok."); }
+            if self.d.accounts.is_empty() { empty(ui, fi::USER_CIRCLE, "Belum ada akun", "Tambahkan nama akunnya dulu, lalu masuk ke IG, TikTok, atau YouTube."); }
             for a in &self.d.accounts.clone() {
                 card().show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -187,24 +193,25 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
                         if !self.account_photo(ui, r, a) {
                             ui.painter().circle_filled(r.center(), 17.0, rgb(a.color));
-                            ui.painter().text(r.center(), Align2::CENTER_CENTER, label(&self.d.accounts, a.id, "", &a.name).trim().chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(16.0), Color32::WHITE);
+                            ui.painter().text(r.center(), Align2::CENTER_CENTER, acc_name(&a.name).trim().chars().next().unwrap_or('?').to_uppercase().to_string(), bold_f(16.0), Color32::WHITE);
                         }
-                        ui.label(bold(label(&self.d.accounts, a.id, "Akun", &a.name)).size(15.5));
+                        ui.label(bold(acc_name(&a.name)).size(15.5));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama dan warna", muted()).clicked() { acts.push(Act::Edit(Edit::Account(a.clone()))); });
                     });
-                    for site in [Site::Ig, Site::Tt] {
+                    for site in SITES {
                         let s = self.d.socials.iter().find(|s| s.account == a.id && s.site == site);
                         ui.horizontal(|ui| {
                             let (r, _) = ui.allocate_exact_size(vec2(34.0, 36.0), Sense::hover());
                             ui.painter().text(r.center(), Align2::CENTER_CENTER, site_icon(site), full(22.0), if s.is_some() { site_color(site) } else { faint() });
                             let (r, _) = ui.allocate_exact_size(vec2(190.0, 36.0), Sense::hover());
-                            let t = s.map_or(site_name(site).to_string(), |s| if s.user.is_empty() || is_samar() { site_name(site).into() } else { self.social_name(s) });
+                            let t = s.map_or(site_name(site).to_string(), |s| if s.user.is_empty() || samar_on() { site_name(site).into() } else { self.social_name(s) });
                             line_text(ui.painter(), r.left_center(), &t, reg(14.5), if s.is_some() { ink() } else { muted() }, 186.0, false);
                             match s {
                                 None => if ui.add(Button::new(bold(format!("Masuk {}", site_name(site))).color(accent())).fill(pick())).clicked() { acts.push(Act::Connect(a.id, site)); },
                                 Some(s) => {
                                     if ui.add(primary("Buka")).clicked() { acts.push(Act::Social(s.id, Go::Home)); }
                                     for (g, t, go) in [(ic::CHAT_CIRCLE, "Komentar", Go::Comments), (ic::ENVELOPE_SIMPLE, "Pesan", Go::Messages), (ic::UPLOAD_SIMPLE, "Upload", Go::Upload)] {
+                                        if site == Site::Yt && go == Go::Messages { continue; }
                                         if ui.button(format!("{g}  {t}")).clicked() { acts.push(Act::Social(s.id, go)); }
                                     }
                                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_btn(ui, ic::PENCIL_SIMPLE, "Ubah nama pengguna atau lepas akun", muted()).clicked() { acts.push(Act::Edit(Edit::Social(s.clone()))); });
@@ -215,7 +222,7 @@ impl App {
                 });
             }
             ui.add_space(2.0);
-            ui.horizontal(|ui| { ui.add_space(6.0); ui.label(dim("Login terjadi di halaman resmi Instagram dan TikTok. Kerjain tidak melihat atau menyimpan kata sandimu.")); });
+            ui.horizontal(|ui| { ui.add_space(6.0); ui.label(dim("Login terjadi di halaman resmi Instagram, TikTok, dan Google. Kerjain tidak melihat atau menyimpan kata sandimu.")); });
             ui.add_space(70.0);
         });
     }
@@ -227,7 +234,7 @@ impl App {
     }
     pub fn post_row(&self, ui: &mut Ui, p: &Post, last: bool, acts: &mut Vec<Act>) {
         let now = self.now();
-        let names: Vec<String> = p.targets.iter().filter_map(|t| get(&self.d.socials, Some(t.social)).map(|s| format!("{} {}", if s.site == Site::Ig { "IG" } else { "TikTok" }, self.social_name(s)))).collect();
+        let names: Vec<String> = p.targets.iter().filter_map(|t| get(&self.d.socials, Some(t.social)).map(|s| format!("{} {}", if s.site == Site::Ig { "IG" } else { site_name(s.site) }, self.social_name(s)))).collect();
         let first = p.targets.iter().find_map(|t| get(&self.d.socials, Some(t.social)));
         let c = first.and_then(|s| get(&self.d.accounts, Some(s.account))).map_or(muted(), |a| rgb(a.color));
         let at = p.at.unwrap_or(now);
@@ -244,13 +251,13 @@ impl App {
     pub fn schedule_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         if self.header(ui, "Jadwal posting", "", Some("Jadwalkan posting")) { acts.push(Act::New(Edit::Post(self.new_post(self.today)))); }
         if self.d.socials.is_empty() {
-            empty(ui, fi::USER_CIRCLE, "Belum ada akun yang masuk", "Masuk ke IG atau TikTok dulu di halaman Akun.");
+            empty(ui, fi::USER_CIRCLE, "Belum ada akun yang masuk", "Masuk ke IG, TikTok, atau YouTube dulu di halaman Akun.");
             if ui.add(primary("Ke halaman Akun")).clicked() { acts.push(Act::Go(Page::Accounts)); }
             return;
         }
         ui.horizontal(|ui| {
             segmented(ui, &mut self.as_list, &[(false, "Kalender"), (true, "Daftar")], 190.0);
-            let tags = shown(&self.d.accounts, "Akun");
+            let tags = shown_acc(&self.d.accounts);
             if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(tag_act(a, Edit::Account)); }
         });
         let mine = |p: &&Post| self.acc.is_none() || p.targets.iter().any(|t| get(&self.d.socials, Some(t.social)).is_some_and(|s| Some(s.account) == self.acc));
@@ -398,7 +405,7 @@ impl App {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(130.0, 34.0), Sense::hover());
                     ui.painter().circle_filled(pos2(r.left() + 6.0, r.center().y), 5.0, rgb(a.color));
-                    line_text(ui.painter(), pos2(r.left() + 19.0, r.center().y), &label(&self.d.accounts, a.id, "Akun", &a.name), reg(14.0), ink(), 108.0, false);
+                    line_text(ui.painter(), pos2(r.left() + 19.0, r.center().y), &acc_name(&a.name), reg(14.0), ink(), 108.0, false);
                     for s in mine {
                         let at = p.targets.iter().position(|t| t.social == s.id);
                         let c = if at.is_some() { Color32::WHITE } else { ink() };
@@ -432,6 +439,7 @@ mod tests {
         assert_eq!(link(&s(Site::Ig, "@namaakun"), Go::Comments), "https://www.instagram.com/namaakun/");
         assert_eq!(link(&s(Site::Ig, "a/../b?x=1"), Go::Comments), "https://www.instagram.com/a..bx1/");
         assert_eq!(link(&s(Site::Ig, ""), Go::Comments), "https://www.instagram.com/");
+        assert_eq!(link(&s(Site::Yt, ""), Go::Comments), "https://studio.youtube.com/#kerjain=comments/inbox");
         assert!(link(&s(Site::Tt, ""), Go::Upload).ends_with("/tiktokstudio/upload"));
         assert_eq!(file_name("C:\\a\\b c.mp4"), "b c.mp4");
     }

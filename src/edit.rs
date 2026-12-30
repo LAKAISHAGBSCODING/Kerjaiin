@@ -59,15 +59,16 @@ impl App {
                     main = field(ui, &mut c.title, "Judul konten", W);
                     field(ui, &mut c.hook, "Hook 3 detik pertama", W);
                     egui::ScrollArea::vertical().max_height(200.0).show(ui, |ui| area(ui, &mut c.script, "Naskah atau catatan", 6));
-                    form(ui, "Akun", |ui| choose(ui, &mut c.account, &shown(&self.d.accounts, "Akun"), "Tanpa akun"));
+                    form(ui, "Akun", |ui| choose(ui, &mut c.account, &shown_acc(&self.d.accounts), "Tanpa akun"));
                     form(ui, "Tenggat", |ui| pick_date(ui, &mut c.due, today, "Tanpa tanggal"));
                     form(ui, "Tahap", |ui| { let s: Vec<_> = STAGES.iter().enumerate().map(|(i, s)| (i, *s)).collect(); choose_of(ui, &mut c.stage, &s); });
                     if c.stage == LIVE {
                         form(ui, "Tayang", |ui| pick_date(ui, &mut c.posted, today, "Hari ini"));
-                        form(ui, "View", |ui| for (s, v) in [(Site::Ig, &mut c.ig), (Site::Tt, &mut c.tt)] {
+                        form(ui, "View", |ui| for s in SITES {
+                            let v = c.view_of(s);
                             ui.label(RichText::new(crate::social::site_icon(s)).font(full(18.0)).color(crate::social::site_color(s)));
-                            if let Some(n) = crate::report::view_box(ui, ("view", s == Site::Ig), *v, 110.0) { *v = n; }
-                            ui.add_space(8.0);
+                            if let Some(n) = crate::report::view_box(ui, ("view", s as u8), *v, 88.0) { *v = n; }
+                            ui.add_space(4.0);
                         });
                     }
                     if c.stage < LIVE && !self.d.socials.is_empty() { form(ui, "Posting", |ui| if ui.add_enabled(!c.title.trim().is_empty(), Button::new(format!("{}  Jadwalkan", ic::CALENDAR_BLANK))).clicked() { plan = true; }); }
@@ -81,7 +82,7 @@ impl App {
                         t.sort(); t.dedup();
                         if !t.is_empty() && !is_samar() { ui.menu_button(format!("Topik lama  {}", ic::CARET_DOWN), |ui| { ui.set_width(200.0); ui.spacing_mut().item_spacing.y = 0.0; for x in t { if menu_item(ui, None, x, i.topic == x) { i.topic = x.into(); } } }); }
                     });
-                    form(ui, "Akun", |ui| choose(ui, &mut i.account, &shown(&self.d.accounts, "Akun"), "Semua akun"));
+                    form(ui, "Akun", |ui| choose(ui, &mut i.account, &shown_acc(&self.d.accounts), "Semua akun"));
                     if !i.used.is_empty() { form(ui, "Dipakai", |ui| { ui.label(i.used.iter().rev().take(5).map(|d| near(*d, today)).collect::<Vec<_>>().join(", ")); }); }
                 }
                 Edit::Social(s) => {
@@ -234,7 +235,7 @@ impl App {
             // Jam yang sudah tercatat tetap ada, masuk ke "Lainnya".
             Edit::Routine(r) => { d.routines.retain(|x| x.id != r.id); if d.run.as_ref().is_some_and(|x| x.tag == r.id) { d.run = None; } }
             Edit::Wait(w) => d.waits.retain(|x| x.id != w.id),
-            Edit::Content(c) => { d.gone.extend([&c.ig_id, &c.tt_id].into_iter().filter(|x| !x.is_empty()).cloned()); d.contents.retain(|x| x.id != c.id); }
+            Edit::Content(c) => { d.gone.extend(c.ids().cloned()); d.contents.retain(|x| x.id != c.id); }
             Edit::Stint(s) => d.stints.retain(|x| x.id != s.id),
             Edit::Idea(i) => d.ideas.retain(|x| x.id != i.id),
             Edit::Pin(p) => { crate::web::close(p.id); d.pins.retain(|x| x.id != p.id); }

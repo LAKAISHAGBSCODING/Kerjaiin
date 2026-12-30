@@ -99,7 +99,7 @@ fn put_in(d: &mut Data, name: &str, v: &Value) -> bool {
         $( stringify!($f) => {
             let Ok(id) = id.parse::<Id>() else { return false };
             // Video yang dihapus dari HP juga tidak boleh kembali saat Ambil view.
-            if v.is_null() && list == "contents" { let ids: Vec<String> = d.contents.iter().filter(|c| c.id == id).flat_map(|c| [c.ig_id.clone(), c.tt_id.clone()]).filter(|x| !x.is_empty()).collect(); d.gone.extend(ids); }
+            if v.is_null() && list == "contents" { let ids: Vec<String> = d.contents.iter().filter(|c| c.id == id).flat_map(|c| c.ids().cloned().collect::<Vec<_>>()).collect(); d.gone.extend(ids); }
             if v.is_null() { d.$f.retain(|x| x.id != id); return true; }
             let Ok(x) = serde_json::from_value::<$t>(v.clone()) else { return false };
             if x.id != id { return false; }
@@ -153,10 +153,17 @@ fn merge(l: &mut Link, d: &mut Data, recs: Vec<Rec>) -> usize {
 }
 
 // ---------- Dipakai jendela utama
+/// Banyak isi yang sudah sama dengan HP tiba-tiba tidak ada saat dibuka: datanya mundur, bukan dihapus orang.
+/// Kalau begitu semuanya diambil ulang dari HP, bukan ikut dihapus di sana.
+fn behind(l: &Link, d: &Data) -> bool {
+    let now = records(d);
+    let lost = l.base.keys().filter(|k| !now.contains_key(*k) && !l.dirty.get(*k).is_some_and(|x| x.v.is_null())).count();
+    lost > 3 && lost * 10 > l.base.len()
+}
 /// Dipanggil sekali saat dibuka. `clean` = datanya terbaca biasa, bukan dari cadangan.
-pub fn start(clean: bool) {
+pub fn start(clean: bool, d: &Data) {
     let mut l: Link = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    if !clean { (l.n, l.base, l.dirty) = (0, Default::default(), Default::default()); }
+    if !clean || behind(&l, d) { (l.n, l.base, l.dirty) = (0, Default::default(), Default::default()); }
     *LINK.lock().unwrap() = Some(l);
     std::thread::spawn(|| loop {
         let wait = Duration::from_secs(if FOCUSED.load(Ordering::Relaxed) { 3 } else { 6 });
@@ -379,5 +386,11 @@ mod tests {
         // Dihapus di HP.
         merge(&mut l, &mut d, vec![rec("tasks/3", 500, Value::Null)]);
         assert!(d.tasks.len() == 2 && !diff(&mut l, &d, 600));
+        // Dibuka dengan data lama: jangan dikira semuanya dihapus.
+        for i in 0..20 { d.tasks.push(task(50 + i, "x")); }
+        diff(&mut l, &d, 700);
+        for (k, x) in std::mem::take(&mut l.dirty) { l.base.insert(k, x.h); }
+        assert!(!behind(&l, &d) && behind(&l, &Data::default()));
+        d.tasks.pop(); assert!(!behind(&l, &d));
     }
 }

@@ -52,10 +52,13 @@ pub fn load_samar() { SAMAR.store(samar_file().exists(), std::sync::atomic::Orde
 fn dots(s: &str) -> String { s.split_whitespace().take(3).map(|w| "\u{2022}".repeat(w.chars().count().clamp(3, 8))).collect::<Vec<_>>().join(" ") }
 /// Teks milik pengguna untuk ditampilkan: apa adanya, atau titik-titik saat Mode samar.
 pub fn hid(s: &str) -> String { if is_samar() { dots(s) } else { s.into() } }
+/// Nama akun sosmed: titik-titik di semua halaman selama Mode samar nyala, bukan hanya di Hari ini.
+pub fn acc_name(s: &str) -> String { if samar_on() { dots(s) } else { s.into() } }
 /// Nama yang tetap bisa dibedakan saat Mode samar: "Akun 1", "Proyek 2".
 pub fn label<T: data::HasId>(v: &[T], id: Id, kind: &str, name: &str) -> String {
     if is_samar() { format!("{kind} {}", v.iter().position(|x| x.id() == id).map_or(0, |i| i + 1)) } else { name.into() }
 }
+pub fn shown_acc(v: &[Tag]) -> Vec<Tag> { v.iter().map(|t| Tag { name: acc_name(&t.name), ..t.clone() }).collect() }
 pub fn shown(v: &[Tag], kind: &str) -> Vec<Tag> { v.iter().map(|t| Tag { name: label(v, t.id, kind, &t.name), ..t.clone() }).collect() }
 
 pub fn rgb(c: Rgb) -> Color32 { Color32::from_rgb(c[0], c[1], c[2]) }

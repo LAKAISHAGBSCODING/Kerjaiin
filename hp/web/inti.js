@@ -94,10 +94,13 @@ export function bacaAngka(s) {
   if (m[2]) { const v = Number(m[1].replace(',', '.')); return Number.isFinite(v) ? Math.round(v * (/^(ribu|rb|k)$/.test(m[2]) ? 1e3 : 1e6)) : undefined; }
   const p = m[1].split(/[.,]/); return p.length > 1 && (!p[0] || p[0].length > 3 || p.slice(1).some(x => x.length !== 3)) ? undefined : Number(p.join(''));
 }
-export const view = c => (c.ig || 0) + (c.tt || 0);
-export const terisi = c => c.ig != null || c.tt != null;
+// Situs sosmed: kode di data, nama, singkatan, warna, dan alamat profilnya.
+export const SITUS = { Ig: ['ig', 'Instagram', 'IG', '#d62976', 'https://www.instagram.com/'], Tt: ['tt', 'TikTok', 'TikTok', 'var(--ink)', 'https://www.tiktok.com/'], Yt: ['yt', 'YouTube', 'YouTube', '#ff1e28', 'https://www.youtube.com/'] };
+export const situs = s => { const [k, nama, pendek, warna, url] = SITUS[s] || SITUS.Ig; return { k, nama, pendek, warna, url, profil: u => !/^[\w.-]+$/.test(u) ? url : k === 'ig' ? `${url}${u}/` : `${url}@${u}` }; };
+export const view = c => (c.ig || 0) + (c.tt || 0) + (c.yt || 0);
+export const terisi = c => c.ig != null || c.tt != null || c.yt != null;
 export function reaksi(v) {
   let n = 0; const r = [0, 0, 0];
-  for (const c of v) { const x = [[c.ig_react, c.ig], [c.tt_react, c.tt]].filter(y => y[0]); if (x.length) n++; for (const [[l, k], w] of x) { r[0] += l; r[1] += k; r[2] += w || 0; } }
+  for (const c of v) { const x = [[c.ig_react, c.ig], [c.tt_react, c.tt], [c.yt_react, c.yt]].filter(y => y[0]); if (x.length) n++; for (const [[l, k], w] of x) { r[0] += l; r[1] += k; r[2] += w || 0; } }
   return n ? { n, suka: r[0], komentar: r[1], persen: r[2] ? ((r[0] + r[1]) * 100 / r[2]).toFixed(1).replace('.', ',') + '%' : null } : null;
 }

@@ -65,7 +65,7 @@ impl App {
     pub fn report_page(&mut self, ui: &mut Ui, acts: &mut Vec<Act>) {
         let today = self.today;
         let (a, b) = self.rspan.range(self.rday);
-        let tags = shown(&self.d.accounts, "Akun");
+        let tags = shown_acc(&self.d.accounts);
         if let Some(a) = chips(ui, &mut self.acc, &tags) { acts.push(crate::pages::tag_act(a, Edit::Account)); }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -134,7 +134,7 @@ impl App {
                     ui.set_width(left);
                     ui.spacing_mut().item_spacing.y = 5.0;
                     ui.label(bold("Per akun"));
-                    let mut by: Vec<(String, Color32, usize, u64)> = self.d.accounts.iter().map(|a| (Some(a.id), a.name.clone(), rgb(a.color))).chain([(None, "Tanpa akun".into(), muted())])
+                    let mut by: Vec<(String, Color32, usize, u64)> = self.d.accounts.iter().map(|a| (Some(a.id), acc_name(&a.name), rgb(a.color))).chain([(None, "Tanpa akun".into(), muted())])
                         .map(|(i, n, c)| { let x = v.iter().filter(|c| c.account == i); (n, c, x.clone().count(), x.map(|c| c.views()).sum()) }).filter(|x| x.2 > 0).collect();
                     by.sort_by_key(|x| std::cmp::Reverse((x.3, x.2)));
                     let max = by.iter().map(|x| x.3).max().unwrap_or(0).max(1);
@@ -154,7 +154,10 @@ impl App {
                 });
             }));
             section(ui, "Konten tayang", muted());
-            if v.is_empty() { return empty(ui, fi::VIDEO_CAMERA, "Belum ada konten tayang di sini", "Tekan Ambil view untuk membaca dari Instagram dan TikTok-mu, atau Catat konten untuk mengisi sendiri."); }
+            if v.is_empty() { return empty(ui, fi::VIDEO_CAMERA, "Belum ada konten tayang di sini", "Tekan Ambil view untuk membaca dari akun yang sudah login, atau Catat konten untuk mengisi sendiri."); }
+            // Kolom YouTube baru muncul kalau memang dipakai.
+            let yt = self.d.socials.iter().any(|s| s.site == Site::Yt) || v.iter().any(|c| c.yt.is_some());
+            let (sites, wide) = if yt { (&SITES[..], 84.0) } else { (&SITES[..2], 98.0) };
             group().show(ui, |ui| { ui.spacing_mut().item_spacing = vec2(0.0, 0.0); for (i, c) in v.iter().enumerate() {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::hover());
                 // Yang di luar layar cukup dipesan tempatnya.
@@ -164,22 +167,23 @@ impl App {
                 if hit.hovered() { p.rect_filled(r.shrink2(vec2(4.0, 1.0)), 10.0, glow()); }
                 let acc = get(&self.d.accounts, c.account);
                 p.circle_filled(pos2(r.left() + 21.0, r.top() + 20.0), 5.0, acc.map_or(faint(), |a| rgb(a.color)));
-                let end = r.right() - 16.0 - 2.0 * 136.0;
+                let end = r.right() - 16.0 - sites.len() as f32 * (wide + 38.0);
                 line_text(&p, pos2(r.left() + 36.0, r.top() + 20.0), &c.title, reg(14.5), ink(), end - r.left() - 46.0, false);
-                line_text(&p, pos2(r.left() + 36.0, r.top() + 40.0), &format!("{}{}{}", near(c.posted.unwrap(), today), acc.map_or(String::new(), |a| format!("  ·  {}", a.name)), c.react().map_or(String::new(), |r| format!("  ·  {} like, {} komentar{}", brief(r.0), brief(r.1), rate(r).map_or(String::new(), |x| format!("  ·  {x}"))))), reg(12.5), muted(), end - r.left() - 46.0, false);
+                line_text(&p, pos2(r.left() + 36.0, r.top() + 40.0), &format!("{}{}{}", near(c.posted.unwrap(), today), acc.map_or(String::new(), |a| format!("  ·  {}", acc_name(&a.name))), c.react().map_or(String::new(), |r| format!("  ·  {} like, {} komentar{}", brief(r.0), brief(r.1), rate(r).map_or(String::new(), |x| format!("  ·  {x}"))))), reg(12.5), muted(), end - r.left() - 46.0, false);
                 if i + 1 < v.len() { p.hline(r.left() + 36.0..=r.right(), r.bottom(), Stroke::new(1.0_f32, line())); }
                 let mut u = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(end, r.top()), pos2(r.right() - 12.0, r.bottom()))).layout(Layout::left_to_right(Align::Center)).id_salt(("view", c.id)));
-                for (s, n) in [(Site::Ig, c.ig), (Site::Tt, c.tt)] {
+                for &s in sites {
+                    let n = c.view_on(s);
                     let (q, _) = u.allocate_exact_size(vec2(26.0, 30.0), Sense::hover());
                     u.painter().text(q.center(), Align2::CENTER_CENTER, crate::social::site_icon(s), full(17.0), crate::social::site_color(s));
-                    if let Some(x) = view_box(&mut u, (c.id, s == Site::Ig), n, 98.0) { set = Some((c.id, s, x)); }
+                    if let Some(x) = view_box(&mut u, (c.id, s as u8), n, wide) { set = Some((c.id, s, x)); }
                     u.add_space(12.0);
                 }
                 if hit.clicked() { acts.push(Act::Edit(Edit::Content((*c).clone()))); }
             } });
             ui.add_space(70.0);
         });
-        if let Some((id, s, n)) = set { if let Some(c) = self.d.contents.iter_mut().find(|c| c.id == id) { match s { Site::Ig => c.ig = n, Site::Tt => c.tt = n } } }
+        if let Some((id, s, n)) = set { if let Some(c) = self.d.contents.iter_mut().find(|c| c.id == id) { *c.view_of(s) = n; } }
     }
 }
 

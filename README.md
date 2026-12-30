@@ -10,21 +10,21 @@ Meja kerja harian untuk Windows: tugas, proyek, timer fokus, hal yang ditunggu d
 - **Nunggu orang**: siapa, apa, dan kapan ditagih
 - **Papan konten**: Ide, Naskah, Rekam, Edit, Siap upload, Tayang
 - **Bank ide**: per topik, lengkap dengan riwayat pemakaian
-- **Akun**: IG dan TikTok dibuka di dalam jendela Kerjain (WebView2), tiap akun dengan profil login sendiri, jadi pindah akun cukup satu klik. Login terjadi di halaman resminya, kata sandi tidak pernah lewat Kerjain. Kalau WebView2 bermasalah, akun bisa dibuka di jendela Edge atau Chrome terpisah
+- **Akun**: IG, TikTok, dan YouTube dibuka di dalam jendela Kerjain (WebView2), tiap akun dengan profil login sendiri, jadi pindah akun cukup satu klik. Login terjadi di halaman resminya, kata sandi tidak pernah lewat Kerjain. Kalau WebView2 bermasalah, akun bisa dibuka di jendela Edge atau Chrome terpisah
 - **Fokus**: timer per kegiatan dengan rekap jam per hari, minggu, bulan, dan tahun
 - **Kerjain di HP**: semua halaman kerja dengan tampilan dan isi yang selalu sama dengan laptop, lewat penghubung di akun Cloudflare milik sendiri; isinya terkunci sebelum dikirim
-- **Laporan konten**: jumlah konten tayang dan view Instagram/TikTok per akun, dibaca dari halaman profil sendiri atau diisi manual, bisa disalin
+- **Laporan konten**: jumlah konten tayang dan view Instagram/TikTok/YouTube per akun, dibaca dari halaman profil sendiri (YouTube dari YouTube Studio) atau diisi manual, bisa disalin
 - **Sheet**: file Google Sheets yang sering dipakai tampil sebagai kotak dan dibuka di dalam jendela, atau di jendela terpisah kalau Google menolak login di dalam aplikasi
 - **Claude**: sesi claude.ai yang disematkan tampil sebagai kotak, lengkap dengan tanda kalau sedang bekerja, dan dibuka penuh di dalam jendela
 - **Jadwal posting**: kalender semua akun, pengingat saat jamnya tiba, caption tersalin dan halaman upload terbuka. Tombol posting terakhir tetap ditekan sendiri
 - **Memperbarui diri**: taruh `Kerjain-baru.exe` di sebelah aplikasinya, Kerjain mengganti dan membuka dirinya lagi
 - **Tema** terang, gelap, atau ikut Windows
-- **Mode samar**: menyamarkan nama-nama di halaman Hari ini saat ada orang di sekitar (Ctrl + Alt + H)
+- **Mode samar**: menyamarkan nama-nama di halaman Hari ini, dan nama akun di semua halaman, saat ada orang di sekitar (Ctrl + Alt + H)
 - **Catat cepat**: Ctrl + Alt + C dari aplikasi mana pun, selama Kerjain terbuka
 
 ## Data
 
-Semua data ada di `%APPDATA%\Kerjain\data.json`, tidak ada yang dikirim ke internet kecuali Kerjain di HP dinyalakan. Kalau dinyalakan, salinannya dikunci di laptop (AES-256-GCM) lalu disimpan di akun Cloudflare milik sendiri; login akun tidak pernah ikut. Login akun disimpan oleh browser di `%LOCALAPPDATA%\Kerjain` (`webview` dan `browser`). Cadangan harian ada di folder `cadangan`, 30 terakhir disimpan.
+Semua data ada di `%APPDATA%\Kerjain\kerjain.json`, tidak ada yang dikirim ke internet kecuali Kerjain di HP dinyalakan. Kalau dinyalakan, salinannya dikunci di laptop (AES-256-GCM) lalu disimpan di akun Cloudflare milik sendiri; login akun tidak pernah ikut. Login akun disimpan oleh browser di `%LOCALAPPDATA%\Kerjain` (`webview` dan `browser`). Cadangan harian ada di folder `cadangan`, 30 terakhir disimpan.
 
 ## Menjalankan dari kode sumber
 
@@ -33,7 +33,7 @@ cargo run --release
 cargo test
 ```
 
-Isi awal aplikasi bisa diganti dengan menaruh `pribadi/awal.json` (bentuknya sama dengan `data.json`) sebelum membangun. Folder itu tidak ikut ke GitHub.
+Isi awal aplikasi bisa diganti dengan menaruh `pribadi/awal.json` (bentuknya sama dengan `kerjain.json`) sebelum membangun. Folder itu tidak ikut ke GitHub.
 
 Menambah ikon baru: jalankan `python3 alat/ikon.py <folder crate egui-phosphor>`.
 
@@ -43,12 +43,12 @@ Menambah ikon baru: jalankan `python3 alat/ikon.py <folder crate egui-phosphor>`
 | `src/ui.rs` | Kerangka, menu kiri, catat cepat, urungkan |
 | `src/pages.rs` | Isi tiap halaman |
 | `src/social.rs` | Akun, ganti akun, dan jadwal posting |
-| `src/web.rs` | Halaman IG dan TikTok di dalam jendela |
+| `src/web.rs` | Halaman IG, TikTok, dan YouTube di dalam jendela |
 | `src/foto.rs`, `src/foto.js` | Foto profil dari akun yang login |
 | `src/sync.rs`, `hp/` | Sinkron dengan HP, penghubungnya, dan versi HP |
 | `src/focus.rs` | Timer Fokus dan rekap jam |
 | `src/report.rs` | Laporan konten |
-| `src/pull.rs`, `src/tayangan.js` | Membaca view dari halaman profil sendiri |
+| `src/pull.rs`, `src/tayangan.js`, `src/youtube.js` | Membaca view dari halaman profil sendiri |
 | `src/sheet.rs` | Halaman Google Sheets |
 | `src/claude.rs` | Halaman Claude dan sesi yang disematkan |
 | `src/edit.rs` | Jendela tambah dan ubah |

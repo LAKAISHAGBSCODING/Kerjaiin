@@ -5,7 +5,7 @@ from fontTools.ttLib import TTFont
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.transformPen import TransformPen
 crate = sys.argv[1]
-ISI = dict(hari="SUN", tugas="CHECK_CIRCLE", rutin="REPEAT", menu="SQUARES_FOUR", catatan="TRAY", obrolan="CHAT_CIRCLE_DOTS", tabel="TABLE", bendera="FLAG", jam="HOURGLASS_MEDIUM", papan="KANBAN", lampu="LIGHTBULB", kirim="CALENDAR_DOTS", orang="USER_CIRCLE", gerigi="GEAR_SIX", timer="TIMER", video="VIDEO_CAMERA", mata="EYE", grafik="CHART_BAR", bintang="STAR", hati="HEART", komentar="CHAT_CIRCLE", petir="LIGHTNING", ig="INSTAGRAM_LOGO", tt="TIKTOK_LOGO")
+ISI = dict(hari="SUN", tugas="CHECK_CIRCLE", rutin="REPEAT", menu="SQUARES_FOUR", catatan="TRAY", obrolan="CHAT_CIRCLE_DOTS", tabel="TABLE", bendera="FLAG", jam="HOURGLASS_MEDIUM", papan="KANBAN", lampu="LIGHTBULB", kirim="CALENDAR_DOTS", orang="USER_CIRCLE", gerigi="GEAR_SIX", timer="TIMER", video="VIDEO_CAMERA", mata="EYE", grafik="CHART_BAR", bintang="STAR", hati="HEART", komentar="CHAT_CIRCLE", petir="LIGHTNING", ig="INSTAGRAM_LOGO", tt="TIKTOK_LOGO", yt="YOUTUBE_LOGO")
 GARIS = dict(cek="CHECK", tambah="PLUS", kiri="CARET_LEFT", kanan="CARET_RIGHT", pensil="PENCIL_SIMPLE", salin="COPY", putar="PLAY", jeda="PAUSE")
 out = {}
 for names, var, font in [(ISI, "fill", "Phosphor-Fill.ttf"), (GARIS, "regular", "Phosphor.ttf")]:
