@@ -98,7 +98,7 @@ impl App {
                     (rgb(COLORS[3]), fi::VIDEO_CAMERA, v.len().to_string(), format!("tayang, {doing} masih digarap")),
                     (accent(), fi::EYE, brief(total), "total view".into()),
                     (rgb(COLORS[2]), fi::CHART_BAR, if seen > 0 { brief(total / seen as u64) } else { "-".into() }, if seen < v.len() { format!("rata-rata dari {seen} konten") } else { "rata-rata per konten".into() }),
-                    (STAR, fi::STAR, best.map_or("-".into(), |c| brief(c.views())), best.map_or("paling ramai".into(), |c| c.title.clone())),
+                    (STAR, fi::STAR, best.map_or("-".into(), |c| brief(c.views())), best.map_or("paling ramai".into(), |c| acc_name(&c.title))),
                 ] {
                     let (r, _) = ui.allocate_exact_size(vec2(w, 84.0), Sense::hover());
                     let p = ui.painter();

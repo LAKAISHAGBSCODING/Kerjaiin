@@ -2,6 +2,12 @@
 
 Meja kerja harian untuk Windows: tugas, proyek, timer fokus, hal yang ditunggu dari orang lain, dan papan konten. Dibuat dengan Rust dan egui, gayanya sama dengan Rapiin.
 
+## Unduh
+
+**[Unduh Kerjain.exe](https://github.com/LAKAISHAGBSCODING/Kerjaiin/releases/latest/download/Kerjain.exe)** untuk Windows 10 dan 11 (64-bit). Tidak perlu dipasang, cukup taruh di satu folder lalu buka.
+
+Aplikasinya belum bertanda tangan digital, jadi Windows bisa menampilkan peringatan SmartScreen saat pertama dibuka. Kode lengkapnya ada di sini kalau mau diperiksa atau dibangun sendiri.
+
 ## Fitur
 
 - **Hari ini**: tugas, konten, dan tagihan hari ini, ditambah Fokus dan hitung mundur proyek
@@ -56,3 +62,7 @@ Menambah ikon baru: jalankan `python3 alat/ikon.py <folder crate egui-phosphor>`
 | `src/win.rs` | Pintasan global, pengingat, dan fungsi Windows lain |
 
 Font: Inter (SIL Open Font License). Ikon: Phosphor (MIT). Emoji: Noto Emoji (OFL). Pemuat WebView2: Microsoft (`assets/webview2`).
+
+## Lisensi
+
+MIT, lihat [LICENSE](LICENSE). Font, ikon, dan pemuat WebView2 memakai lisensinya masing-masing di folder `assets`.

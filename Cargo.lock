@@ -1302,7 +1302,7 @@ dependencies = [
 
 [[package]]
 name = "kerjain"
-version = "0.19.1"
+version = "0.19.2"
 dependencies = [
  "aes-gcm",
  "base64",
