@@ -198,6 +198,7 @@ impl App {
                 ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
                     ui.set_width(w);
                     self.quick_add(ui, None, Some(t));
+                    self.titip_card(ui);
                     let due = self.d.due_tasks(t);
                     let (late, now): (Vec<_>, Vec<_>) = due.into_iter().partition(|x| x.due.is_some_and(|d| d < t));
                     self.task_group(ui, "Terlambat", danger(), &late, false, acts);

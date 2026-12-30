@@ -11,6 +11,7 @@ Aplikasinya belum bertanda tangan digital, jadi Windows bisa menampilkan peringa
 ## Fitur
 
 - **Hari ini**: tugas, konten, dan tagihan hari ini, ditambah Fokus dan hitung mundur proyek
+- **Titipan**: tugas yang ditulis di `titipan.txt` di sebelah aplikasi (satu baris satu tugas) muncul di Hari ini, dan baru masuk setelah disetujui
 - **Tugas**: ketik satu kalimat, misalnya `kirim laporan besok ! #kuliah` atau `rekap poin tiap jumat`
 - **Proyek**: tanggal target, target jumlah (bisa dihitung dari konten yang tayang), daftar tugas, dan catatannya sendiri
 - **Nunggu orang**: siapa, apa, dan kapan ditagih
@@ -57,6 +58,7 @@ Menambah ikon baru: jalankan `python3 alat/ikon.py <folder crate egui-phosphor>`
 | `src/pull.rs`, `src/tayangan.js`, `src/youtube.js` | Membaca view dari halaman profil sendiri |
 | `src/sheet.rs` | Halaman Google Sheets |
 | `src/claude.rs` | Halaman Claude dan sesi yang disematkan |
+| `src/titip.rs` | Tugas yang diajukan lewat `titipan.txt` |
 | `src/edit.rs` | Jendela tambah dan ubah |
 | `src/kit.rs` | Warna, huruf, dan komponen |
 | `src/win.rs` | Pintasan global, pengingat, dan fungsi Windows lain |

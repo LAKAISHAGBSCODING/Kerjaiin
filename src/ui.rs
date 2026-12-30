@@ -19,7 +19,7 @@ pub struct Toast { pub text: String, pub undo: Option<Box<Data>>, pub until: f64
 pub struct App {
     pub d: Data,
     saved: Data,
-    can_save: bool,
+    pub can_save: bool,
     pub warn: Option<String>,
     pub page: Page,
     pub today: NaiveDate,
@@ -225,7 +225,7 @@ impl eframe::App for App {
         self.today = std::env::var("KERJAIN_HARI").ok().and_then(|s| s.parse().ok()).unwrap_or_else(|| chrono::Local::now().date_naive());
         // Di Windows, pergantian hari diberi tahu dari win.rs, jadi jendela benar-benar diam saat tidak dipakai.
         #[cfg(not(windows))]
-        ctx.request_repaint_after(std::time::Duration::from_secs(60));
+        { crate::titip::look(); ctx.request_repaint_after(std::time::Duration::from_secs(60)); }
         if win::CAPTURE.swap(false, Ordering::Relaxed) && self.capture.is_none() && self.edit.is_none() { self.capture = Some(String::new()); }
         if self.edit.is_none() && self.capture.is_none() && self.posting.is_none() {
             // Dibaca dari kejadiannya, supaya tetap kena walau tombolnya sudah dilepas lagi.

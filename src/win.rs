@@ -144,7 +144,7 @@ mod imp {
                 } }
                 if let Some((b, t)) = end.filter(|e| rang != Some(e.0)) { rang = Some(b); balloon(h, inst, "Waktu fokus selesai", &if crate::kit::samar_on() { "Istirahat sebentar.".into() } else { t }); }
             } else if m.message == WM_TIMER {
-                if crate::update::look(&mut size) || crate::update::READY.load(Ordering::Relaxed) { repaint(); }
+                if crate::titip::look() | crate::update::look(&mut size) || crate::update::READY.load(Ordering::Relaxed) { repaint(); }
                 let now = chrono::Local::now().date_naive();
                 if now != day { day = now; if let Some(c) = CTX.get() { c.request_repaint(); } }
                 let t = SHARED.get().and_then(|s| s.lock().ok().and_then(|d| due_now(&mut last, chrono::Local::now().naive_local(), &d)));
